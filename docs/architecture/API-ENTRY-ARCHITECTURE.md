@@ -314,7 +314,7 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 ## 11. 安全约束
 
 - 所有服务端密钥仅存在于 Cloudflare secrets/本机被忽略的 `.dev.vars`：`ENGINE_SECRET`（API/Engine 两端一致）、`GITHUB_TOKEN`（Engine）、`DEEPSEEK_API_KEY`（未配置，未来可选）。Pages `api-edge` 不配置任何 secret 或 `.dev.vars`。
-- `.dev.vars` 已在 `backend/.gitignore` 忽略；`android/keystore.properties`、`*.jks`、`rollback/` 已在 `android/.gitignore` 忽略；本仓库当前不是 Git 仓库（无可提交变更记录），但文件忽略规则已就绪。
+- `.dev.vars` 已在 `backend/.gitignore` 忽略；`android/keystore.properties`、`*.jks`、`rollback/` 已在 `android/.gitignore` 忽略；根目录 `.gitignore` 进一步兜底忽略密钥、签名、本地设计原图与构建产物。仓库已发布到 `https://github.com/wzhdgithub/GitNote`（Apache-2.0），不得将敏感文件强制加入版本库。
 - Android 不包含任何服务端密钥；Release 包已扫描无密钥值与开发地址；只保存匿名会话 token（Android Keystore AES-GCM，既有实现）。
 - 入口层固定绑定 `gitnote-api`，不存在开放代理、SSRF 或任意转发；不添加 `Access-Control-Allow-Origin: *`；不缓存认证/用户数据；不跳过 `createApiHandler` 的认证与内部密钥校验。
 - 日志与文档不得出现真实 token、密钥、签名密码、`.dev.vars` 值；测试脚本与文档仅使用占位符或公开的证书/APK 哈希。
