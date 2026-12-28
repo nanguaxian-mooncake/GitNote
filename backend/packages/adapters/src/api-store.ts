@@ -1,16 +1,17 @@
 import type { Db } from './db.ts';
-import type { FeedCard, SearchResultItem } from '../../domain/src/types.ts';
-import { CATEGORY_BY_SLUG } from '../../domain/src/config.ts';
+import type { FeedCard, GitHubRepo, SearchResultItem } from '../../domain/src/types.ts';
+import { CATEGORY_BY_SLUG, PROMPT_VERSION, SCHEMA_VERSION } from '../../domain/src/config.ts';
+import { GitHubError } from './github.ts';
 
 const MAX_FEED_LIMIT = 50;
 import { decodeCursor, encodeCursor } from '../../domain/src/cursor.ts';
 import { randomToken, sha256Hex, ulid } from '../../domain/src/id.ts';
-import { dayKeyUtc, isoFromMs, nowMs } from '../../domain/src/time.ts';
-import { inferCategorySlug } from '../../engine-core/src/content.ts';
+import { dayKeyUtc, isoFromMs, msFromIso, nowMs } from '../../domain/src/time.ts';
+import { buildTemplateContent, inferCategorySlug } from '../../engine-core/src/content.ts';
 import { GENERATED_COVER_ASPECT, GENERATED_COVER_HEIGHT, GENERATED_COVER_WIDTH } from '../../engine-core/src/images.ts';
 import { prepareSearchQuery } from '../../engine-core/src/search.ts';
-import type { ContentRow, QualityRow, RepoRow } from './storage.ts';
-import { parseJson } from './storage.ts';
+import type { ContentRow, QualityRow, RepoInput, RepoRow } from './storage.ts';
+import { approveContent, insertProjectContent, parseJson, upsertRepository } from './storage.ts';
 
 export class ApiError extends Error {
   code: string;
@@ -640,6 +641,10 @@ export interface GitHubSearchFallbackClient {
   ): Promise<SearchResultItem[]>;
 }
 
+export interface GitHubFallbackClient extends GitHubSearchFallbackClient {
+  getRepo?: (owner: string, name: string) => Promise<GitHubRepo>;
+}
+
 export interface SearchFallbackOptions {
   github?: GitHubSearchFallbackClient | null;
   cacheTtlMs?: number;
@@ -776,6 +781,20 @@ async function writeGithubSearchCache(
   ]);
 }
 
+async function rememberGithubSearchItems(db: Db, items: SlimGithubSearchItem[], now: number): Promise<void> {
+  if (items.length === 0) return;
+  const statements = items.map((item) =>
+    db
+      .prepare(
+        `INSERT INTO github_search_items (full_name_lower, github_id, item_json, first_seen_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(full_name_lower) DO UPDATE SET github_id = excluded.github_id, item_json = excluded.item_json, last_seen_at = excluded.last_seen_at`,
+      )
+      .bind(item.full_name.toLowerCase(), item.id, JSON.stringify(item), now, now),
+  );
+  await db.batch(statements);
+}
+
 async function fetchGithubFallbackPage(
   db: Db,
   github: GitHubSearchFallbackClient,
@@ -792,6 +811,7 @@ async function fetchGithubFallbackPage(
   const fetched = await github.searchRepositories(githubQuery, { perPage, page: page - 1, sort });
   const items = fetched.map(slimGithubItem);
   await writeGithubSearchCache(db, cacheKey, githubQuery, page, items, now, ttlMs);
+  await rememberGithubSearchItems(db, items, now);
   return { items, source: 'github' };
 }
 
@@ -986,6 +1006,124 @@ export async function searchCards(
     fallback,
     fallback_reason: fallbackReason,
   };
+}
+
+async function wasSeenInFallbackSearch(db: Db, fullNameLower: string, now: number): Promise<boolean> {
+  const direct = await db.prepare('SELECT 1 AS ok FROM github_search_items WHERE full_name_lower = ?').bind(fullNameLower).first();
+  if (direct) return true;
+  const escaped = fullNameLower.replace(/[\\%_]/g, '\\$&');
+  const cached = await db
+    .prepare("SELECT 1 AS ok FROM github_search_cache WHERE expires_at > ? AND lower(items_json) LIKE ? ESCAPE '\\' LIMIT 1")
+    .bind(now, `%"full_name":"${escaped}"%`)
+    .first();
+  return Boolean(cached);
+}
+
+export async function importFallbackRepo(
+  db: Db,
+  github: GitHubFallbackClient,
+  owner: string,
+  name: string,
+  now: number = nowMs(),
+): Promise<{ repoId: string; created: boolean } | null> {
+  const fullNameLower = `${owner}/${name}`.toLowerCase();
+  const existing = await db.prepare('SELECT * FROM repositories WHERE full_name_lower = ?').bind(fullNameLower).first<RepoRow>();
+  if (existing?.deleted_at) return null;
+  if (existing) {
+    const approved = await db.prepare("SELECT 1 AS ok FROM project_contents WHERE repo_id = ? AND status = 'approved' LIMIT 1").bind(existing.id).first();
+    if (approved) return { repoId: existing.id, created: false };
+  }
+  if (!github.getRepo) return null;
+  if (!(await wasSeenInFallbackSearch(db, fullNameLower, now))) return null;
+
+  let detail: GitHubRepo;
+  try {
+    detail = await github.getRepo(owner, name);
+  } catch (error) {
+    if (error instanceof GitHubError) {
+      if (error.status === 404) return null;
+      if (error.rateLimited || error.status === 429) {
+        throw new ApiError('UPSTREAM_LIMITED', 'GitHub 暂时限流，请稍后重试', 503, {
+          retryAfter: error.retryAfterMs ? Math.max(1, Math.ceil(error.retryAfterMs / 1000)) : undefined,
+        });
+      }
+    }
+    throw new ApiError('UPSTREAM_ERROR', 'GitHub 项目加载失败，请稍后重试', 502);
+  }
+
+  const [detailOwner, detailName] = detail.full_name.split('/');
+  const spdx = detail.license?.spdx_id && detail.license.spdx_id !== 'NOASSERTION' ? detail.license.spdx_id : null;
+  const topics = (detail.topics ?? []).map((topic) => String(topic).toLowerCase()).filter(Boolean);
+  const repoInput: RepoInput = {
+    github_id: detail.id,
+    owner_login: detail.owner?.login || detailOwner || owner,
+    name: detail.name || detailName || name,
+    full_name: detail.full_name,
+    html_url: detail.html_url,
+    description: detail.description ?? null,
+    homepage: detail.homepage ?? null,
+    language: detail.language ?? null,
+    license_spdx: spdx,
+    license_name: detail.license?.name ?? null,
+    license_url: spdx ? `https://github.com/${detail.full_name}/blob/${detail.default_branch ?? 'main'}/LICENSE` : null,
+    topics,
+    default_branch: detail.default_branch ?? 'main',
+    stars: detail.stargazers_count,
+    forks: detail.forks_count,
+    watchers: detail.watchers_count ?? detail.stargazers_count,
+    open_issues: detail.open_issues_count,
+    subscribers: detail.subscribers_count ?? 0,
+    archived: Boolean(detail.archived),
+    is_fork: Boolean(detail.fork),
+    is_template: Boolean(detail.is_template),
+    repo_created_at: msFromIso(detail.created_at),
+    repo_updated_at: msFromIso(detail.updated_at),
+    repo_pushed_at: msFromIso(detail.pushed_at),
+    last_synced_at: now,
+  };
+  const upserted = await upsertRepository(db, repoInput, {
+    source: 'github_search',
+    now,
+    id: existing?.id ?? `gh_${detail.id}`,
+  });
+  const categoryHint = inferCategorySlug({ topics, language: detail.language });
+  const template = buildTemplateContent({
+    repo: {
+      full_name: detail.full_name,
+      description: detail.description ?? null,
+      homepage: detail.homepage ?? null,
+      language: detail.language ?? null,
+      topics,
+      license_spdx: spdx,
+      stars: detail.stargazers_count,
+      forks: detail.forks_count,
+      created_at: detail.created_at ?? null,
+      pushed_at: detail.pushed_at ?? null,
+      archived: Boolean(detail.archived),
+      default_branch: detail.default_branch ?? 'main',
+    },
+    readme_excerpt: '',
+    release_excerpt: '',
+    files_summary: [],
+    image_notes: [],
+    category_hint: categoryHint,
+  });
+  const inserted = await insertProjectContent(
+    db,
+    {
+      repoId: upserted.id,
+      sourceFingerprint: `github-live:${detail.id}:${now}`,
+      status: 'draft',
+      modelId: 'template-v1',
+      promptVersion: PROMPT_VERSION,
+      schemaVersion: SCHEMA_VERSION,
+      content: template.normalized,
+      generatedAt: now,
+    },
+    now,
+  );
+  await approveContent(db, inserted.id, 'github_search_on_demand', now);
+  return { repoId: upserted.id, created: upserted.isNew };
 }
 
 export interface BrowseQuery {

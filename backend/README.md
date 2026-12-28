@@ -35,6 +35,7 @@ backend/
 ├─ package.json / tsconfig.json / .gitignore / .dev.vars.example
 ├─ migrations/0001_init.sql        # 全部 Phase 1 表（D1 与本地 SQLite 共用）
 ├─ migrations/0002_github_search_cache.sql  # GitHub 实时搜索兜底缓存表
+├─ migrations/0003_github_search_items.sql  # 兜底搜索结果按需收录白名单
 ├─ seeds/seed-dev.sql              # 本地 wrangler 可选种子（由 scripts/generate-seed-sql.ts 生成）
 ├─ scripts/generate-seed-sql.ts
 ├─ scripts/smoke-api-edge.mjs      # 入口冒烟测试（创建并清理匿名用户）
@@ -101,9 +102,9 @@ npm run worker:engine       # http://127.0.0.1:8788
 
 当前状态（账号已通过 Wrangler OAuth 登录；以下操作均已完成，无需重复执行）：
 
-- D1：`gitnote-db`（`database_id` 已写入两个 Worker 的 `wrangler.jsonc`，`APP_ENV=production`）；远程已应用 `migrations/0001_init.sql`、`0002_github_search_cache.sql` 并导入 `seeds/seed-dev.sql`（61 topics、41 discovery_sources）。
+- D1：`gitnote-db`（`database_id` 已写入两个 Worker 的 `wrangler.jsonc`，`APP_ENV=production`）；远程已应用 `migrations/0001_init.sql`、`0002_github_search_cache.sql`、`0003_github_search_items.sql` 并导入 `seeds/seed-dev.sql`（61 topics、41 discovery_sources）。
 - API Worker：`gitnote-api` → `https://gitnote-api.gitnote-yjhsb.workers.dev`（默认地址仅保留，不作为国内生产入口）；绑定 `DB`；secrets `ENGINE_SECRET`、`GITHUB_TOKEN`（仅用于 `/v1/search` 的 GitHub 实时搜索兜底，只读公开数据）。
-- 搜索兜底（2026-12-28 新增）：`GET /v1/search` 保持“本地已发布目录优先”，当本页本地结果未填满 `limit` 时追加 GitHub Search API 实时结果（`repo_id` 形如 `gh_<id>`，排除本地已收录项目），默认由 API Worker 的 `GITHUB_TOKEN` 认证访问 GitHub（Search 30 次/分钟）；结果按查询条件 + 页码写入 D1 `github_search_cache`，默认缓存 600 秒（`GITHUB_SEARCH_CACHE_TTL_SECONDS`，范围 30~3600）；可用 `GITHUB_SEARCH_FALLBACK=0` 关闭，`GITHUB_SEARCH_TIMEOUT_MS` 控制上游超时（默认 6000ms）。响应 `data.mode` 为 `fts/like/none/github/fts+github/like+github`，`meta.fallback` 为 `github/cache/error`；GitHub 限流或超时时自动降级返回本地结果并附带 `meta.fallback_reason`，不会让搜索接口 500。实时兜底结果仅用于浏览，不含中文整理/评分/封面，点击详情或收藏需等待该项目被收录；不进入信息流。
+- 搜索兜底（2026-12-28 新增）：`GET /v1/search` 保持“本地已发布目录优先”，当本页本地结果未填满 `limit` 时追加 GitHub Search API 实时结果（`repo_id` 形如 `gh_<id>`，排除本地已收录项目），默认由 API Worker 的 `GITHUB_TOKEN` 认证访问 GitHub（Search 30 次/分钟）；结果按查询条件 + 页码写入 D1 `github_search_cache`，默认缓存 600 秒（`GITHUB_SEARCH_CACHE_TTL_SECONDS`，范围 30~3600）；可用 `GITHUB_SEARCH_FALLBACK=0` 关闭，`GITHUB_SEARCH_TIMEOUT_MS` 控制上游超时（默认 6000ms）。响应 `data.mode` 为 `fts/like/none/github/fts+github/like+github`，`meta.fallback` 为 `github/cache/error`；GitHub 限流或超时时自动降级返回本地结果并附带 `meta.fallback_reason`，不会让搜索接口 500。实时兜底结果首次点击详情时按需收录：仅允许近期兜底搜索出现过的仓库（`github_search_items` / 未过期 `github_search_cache`），后端调用 GitHub Core API 抓取仓库信息并以固定 `gh_<id>` 写入 `repositories`，生成模板中文内容并发布（进入 feed_pool/search_fts），随后详情、README/Releases 摘要、点赞/收藏/关注均可用；上游限流返回 `503 UPSTREAM_LIMITED` + `Retry-After`，未出现过的仓库仍返回 404，避免被任意触发抓取。
 - Pages 入口（2026-12-28 新增）：`gitnote-api-edge` → 默认 `https://gitnote-api-edge.pages.dev`，自定义域 `https://gitnote.pwapi.cn`（pwdns CNAME，已 `active`）；配置 `apps/api-edge/wrangler.jsonc`，函数 `apps/api-edge/public/_worker.js`；生产 Service Binding `API -> gitnote-api`；无 secret、无环境变量、无 KV/R2/D1 绑定；仅 production 部署（preview 未配置绑定，不使用）。重新部署：`npm run pages:deploy`；验证：`npm run smoke:edge` 或 `node scripts/smoke-api-edge.mjs https://gitnote.pwapi.cn`；部署/迁移/回滚详见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。
 - Engine Worker：`gitnote-engine` → `https://gitnote-engine.gitnote-yjhsb.workers.dev`；绑定 `DB` 与 Workers AI binding `AI`；vars `APP_ENV=production`、`TASKS_PER_TICK=2`、`MAX_IMAGES_PER_REPO=3`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`、`AUTO_APPROVE_MIN_CONFIDENCE=0.25`；secrets `ENGINE_SECRET`、`GITHUB_TOKEN`；Cron `*/2 * * * *`（处理队列，每次 2 个任务）、`0 3 * * *`、`0 */6 * * *`（发现 + 队列）、`30 4 * * 1`。
 - 内容目录与发现源（2026-12-28 补充）：已通过内部接口手动导入 24 个热门项目（23 个完成内容生成，`torvalds/linux` 因 Contributors API 对超大仓库返回 403 未生成；连同 `redis/redis` 与早期 30 个项目，当前 52+ 条已发布内容）。此前 41 个发现源全部 `enabled=0`，且模板兜底 confidence=0.3 低于默认自动发布阈值 0.7，导致新内容只进入 `draft`、搜索/信息流长期停留在初始目录。现已将 Engine Worker 的 `AUTO_APPROVE_MIN_CONFIDENCE` 调整为 `0.25`（模板兜底 0.3 可自动发布；AI 成功时仍按高分通过），并仅启用 7 个受控发现源：`trending_daily`（每 6 小时）以及 `topic_top_ai`、`topic_top_android`、`topic_top_developer-tools`、`topic_top_ios`、`topic_top_self-hosted`、`topic_top_windows`（`per_page=10`、`max_pages=1`、每周）。其余发现源仍保持 `enabled=0`，待观察队列与质量后再逐步开启。
@@ -188,4 +189,4 @@ node apps/cli/src/main.ts serve [--port 8787]
 
 ## 10. 测试覆盖
 
-`tests/engine.test.ts`（评分、过滤、README/图片解析、Trending 解析、SVG、校验/模板/指纹、分词、配额）、`tests/pipeline.test.ts`（端到端 Mock 流水线、图片校验与生成封面、模板回退、预算/请求上限、Provider 错误、Trending、手动导入、重试/dead/lease、配额保护、下架、DeepSeek/Workers AI Provider、发现源调度）、`tests/api.test.ts`（认证/哈希/注销、偏好与兴趣同步、信息流排序分页过滤、详情/子资源/封面/ETag、中文与单字搜索、GitHub 实时搜索兜底与缓存/去重/分页/降级、发现页浏览筛选分页、收藏夹与严格用户隔离、点赞关注、行为事件与曝光聚合、内部接口、错误包络）、`tests/db.test.ts`（迁移幂等/种子/FK/任务队列/清理）、`tests/cli.test.ts`（CLI 全命令、审核流、备份恢复、本地 HTTP serve）。
+`tests/engine.test.ts`（评分、过滤、README/图片解析、Trending 解析、SVG、校验/模板/指纹、分词、配额）、`tests/pipeline.test.ts`（端到端 Mock 流水线、图片校验与生成封面、模板回退、预算/请求上限、Provider 错误、Trending、手动导入、重试/dead/lease、配额保护、下架、DeepSeek/Workers AI Provider、发现源调度）、`tests/api.test.ts`（认证/哈希/注销、偏好与兴趣同步、信息流排序分页过滤、详情/子资源/封面/ETag、中文与单字搜索、GitHub 实时搜索兜底与缓存/去重/分页/降级、兜底结果按需收录与详情/收藏/关注交互、发现页浏览筛选分页、收藏夹与严格用户隔离、点赞关注、行为事件与曝光聚合、内部接口、错误包络）、`tests/db.test.ts`（迁移幂等/种子/FK/任务队列/清理）、`tests/cli.test.ts`（CLI 全命令、审核流、备份恢复、本地 HTTP serve）。

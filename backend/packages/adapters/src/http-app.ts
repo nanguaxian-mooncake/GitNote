@@ -19,6 +19,7 @@ import {
   getRepoReleases,
   getRepoSimilar,
   getRepoStats,
+  importFallbackRepo,
   listBookmarks,
   listCategories,
   listCollections,
@@ -36,7 +37,7 @@ import {
   updateCollection,
   updatePreferences,
 } from './api-store.ts';
-import type { AuthContext, GitHubSearchFallbackClient } from './api-store.ts';
+import type { AuthContext, GitHubFallbackClient } from './api-store.ts';
 import { GitHubClient } from './github.ts';
 import {
   approveContent,
@@ -68,7 +69,7 @@ export interface ApiEnv {
   GITHUB_SEARCH_FALLBACK?: string;
   GITHUB_SEARCH_CACHE_TTL_SECONDS?: string | number;
   GITHUB_SEARCH_TIMEOUT_MS?: string | number;
-  github?: GitHubSearchFallbackClient;
+  github?: GitHubFallbackClient;
   now?: () => number;
 }
 
@@ -104,7 +105,7 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
   const fallbackTimeoutMs = Number.isFinite(fallbackTimeoutRaw) && fallbackTimeoutRaw > 0 ? Math.min(fallbackTimeoutRaw, 15_000) : 6000;
   const fallbackCacheTtlRaw = Number(env.GITHUB_SEARCH_CACHE_TTL_SECONDS ?? 600);
   const fallbackCacheTtlMs = Number.isFinite(fallbackCacheTtlRaw) && fallbackCacheTtlRaw > 0 ? Math.max(30_000, Math.min(fallbackCacheTtlRaw * 1000, 3_600_000)) : 600_000;
-  const githubFallback: GitHubSearchFallbackClient | null = fallbackDisabled
+  const githubFallback: GitHubFallbackClient | null = fallbackDisabled
     ? null
     : env.github ?? (env.GITHUB_TOKEN ? new GitHubClient({ token: env.GITHUB_TOKEN, timeoutMs: fallbackTimeoutMs }) : null);
 
@@ -429,7 +430,18 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
           if (segments.length === 4) {
             if (!GITHUB_NAME_RE.test(owner) || !GITHUB_NAME_RE.test(repo)) throw new ApiError('INVALID_REQUEST', '仓库名称格式错误', 400);
             const auth = await optionalAuth(request, now);
-            const detail = await getRepoDetail(db, owner, repo, auth, now);
+            let detail: Record<string, unknown>;
+            try {
+              detail = await getRepoDetail(db, owner, repo, auth, now);
+            } catch (error) {
+              if (error instanceof ApiError && error.code === 'NOT_FOUND' && githubFallback) {
+                const imported = await importFallbackRepo(db, githubFallback, owner, repo, now);
+                if (!imported) throw error;
+                detail = await getRepoDetail(db, owner, repo, auth, now);
+              } else {
+                throw error;
+              }
+            }
             return cachedJson(request, detail, {}, requestId, 'public, max-age=300', auth === null);
           }
           if (segments.length === 5) {

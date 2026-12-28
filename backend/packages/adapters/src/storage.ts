@@ -198,7 +198,7 @@ export async function getRepositoryByFullName(db: Db, fullName: string): Promise
   return db.prepare('SELECT * FROM repositories WHERE full_name_lower = ?').bind(fullName.toLowerCase()).first<RepoRow>();
 }
 
-export async function upsertRepository(db: Db, input: RepoInput, opts: { source?: string; now?: number } = {}): Promise<{ id: string; isNew: boolean; row: RepoRow }> {
+export async function upsertRepository(db: Db, input: RepoInput, opts: { source?: string; now?: number; id?: string } = {}): Promise<{ id: string; isNew: boolean; row: RepoRow }> {
   const now = opts.now ?? nowMs();
   let existing = await getRepositoryByGithubId(db, input.github_id);
   if (!existing) existing = await getRepositoryByFullName(db, input.full_name);
@@ -251,7 +251,7 @@ export async function upsertRepository(db: Db, input: RepoInput, opts: { source?
       .run();
     return { id: existing.id, isNew: false, row: { ...existing, ...next } };
   }
-  const id = ulid(now);
+  const id = opts.id && opts.id.trim() ? opts.id.trim() : ulid(now);
   const row: RepoRow = {
     id,
     github_id: input.github_id,
@@ -1130,6 +1130,7 @@ export async function runCleanup(db: Db, now: number = nowMs()): Promise<Record<
     db.prepare('DELETE FROM user_interactions WHERE created_at < ?').bind(now - 90 * 86_400_000),
     db.prepare('DELETE FROM feed_impressions WHERE updated_at < ?').bind(now - 14 * 86_400_000),
     db.prepare('DELETE FROM github_search_cache WHERE expires_at < ?').bind(now),
+    db.prepare('DELETE FROM github_search_items WHERE last_seen_at < ?').bind(now - 90 * 86_400_000),
   ];
   const results = await db.batch(statements);
   const deleted = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);

@@ -574,6 +574,102 @@ test('API: search fallback degrades gracefully on GitHub errors and can be disab
   assert.equal(calls, 2);
 });
 
+test('API: live search fallback detail is imported on demand and remains interactive', async () => {
+  const { db } = await seedPublished();
+  const detailFixture = makeRepo({
+    id: 301,
+    full_name: 'acme/live-detail',
+    name: 'live-detail',
+    language: 'Zig',
+    description: 'Live detail tool for Zig projects',
+    topics: ['zig', 'cli'],
+    stargazers_count: 2500,
+    forks_count: 120,
+  });
+  let searchCalls = 0;
+  let getRepoCalls = 0;
+  const github = {
+    async searchRepositories() {
+      searchCalls++;
+      return [githubSearchItem(301, 'acme/live-detail', { language: 'Zig', description: 'Live detail tool for Zig projects', stargazers_count: 2500, forks_count: 120 })];
+    },
+    async getRepo(owner: string, name: string) {
+      getRepoCalls++;
+      assert.equal(`${owner}/${name}`, 'acme/live-detail');
+      return detailFixture;
+    },
+  };
+  const handler = createApiHandler({ db, env: { APP_ENV: 'test', github, now: () => FIXED_NOW } });
+  const { token } = await login(handler, 'device-live-detail');
+
+  const search = await call(handler, '/v1/search?q=live-detail&limit=5');
+  assert.equal(search.status, 200, search.text);
+  assert.equal(search.body?.data.items[0].repo_id, 'gh_301');
+  assert.equal(searchCalls, 1);
+  const seen = await db.prepare('SELECT full_name_lower, github_id FROM github_search_items WHERE full_name_lower = ?').bind('acme/live-detail').first<{ full_name_lower: string; github_id: number }>();
+  assert.deepEqual(seen, { full_name_lower: 'acme/live-detail', github_id: 301 });
+
+  const unseen = await call(handler, '/v1/repos/acme/never-seen', { headers: auth(token) });
+  assert.equal(unseen.status, 404);
+  assert.equal(getRepoCalls, 0);
+
+  const detail = await call(handler, '/v1/repos/acme/live-detail', { headers: auth(token) });
+  assert.equal(detail.status, 200, detail.text);
+  assert.equal(getRepoCalls, 1);
+  assert.equal(detail.body?.data.repo_id, 'gh_301');
+  assert.equal(detail.body?.data.full_name, 'acme/live-detail');
+  assert.equal(detail.body?.data.stats.stars, 2500);
+  assert.match(detail.body?.data.content.title_zh, /live-detail/);
+  assert.equal(detail.body?.data.sections, undefined);
+  assert.equal(detail.body?.data.viewer.liked, false);
+
+  const cachedDetail = await call(handler, '/v1/repos/acme/live-detail', { headers: auth(token) });
+  assert.equal(cachedDetail.status, 200);
+  assert.equal(getRepoCalls, 1);
+
+  const readme = await call(handler, '/v1/repos/acme/live-detail/readme');
+  assert.equal(readme.status, 200, readme.text);
+  assert.ok(readme.body?.data.summary_zh);
+  const releases = await call(handler, '/v1/repos/acme/live-detail/releases');
+  assert.equal(releases.status, 200);
+  assert.deepEqual(releases.body?.data.items, []);
+
+  const liked = await call(handler, '/v1/repos/gh_301/like', { method: 'PUT', headers: auth(token) });
+  assert.equal(liked.status, 200, liked.text);
+  assert.equal(liked.body?.data.liked, true);
+  const followed = await call(handler, '/v1/follows/gh_301', { method: 'PUT', headers: auth(token) });
+  assert.equal(followed.status, 200, followed.text);
+  assert.equal(followed.body?.data.followed, true);
+  const follows = await call(handler, '/v1/follows', { headers: auth(token) });
+  assert.equal(follows.status, 200, follows.text);
+  assert.ok(follows.body?.data.items.some((item: { repo_id: string }) => item.repo_id === 'gh_301'));
+
+  const collections = await call(handler, '/v1/bookmark-collections', { headers: auth(token) });
+  const defaultId = collections.body!.data.items[0].id;
+  const bookmarked = await call(handler, '/v1/bookmarks/gh_301', jsonInit('PUT', { collection_ids: [defaultId] }, token));
+  assert.equal(bookmarked.status, 200, bookmarked.text);
+  const bookmarks = await call(handler, '/v1/bookmarks', { headers: auth(token) });
+  assert.ok(bookmarks.body?.data.items.some((item: { repo_id: string }) => item.repo_id === 'gh_301'));
+});
+
+test('API: on-demand fallback detail surfaces upstream rate limits gracefully', async () => {
+  const { db } = await seedPublished();
+  const github = {
+    async searchRepositories() {
+      return [githubSearchItem(302, 'acme/limited-live')];
+    },
+    async getRepo(): Promise<never> {
+      throw new GitHubError('GitHub API 429: rate limit exceeded', 429, { rateLimited: true, retryAfterMs: 45_000 });
+    },
+  };
+  const handler = createApiHandler({ db, env: { APP_ENV: 'test', github, now: () => FIXED_NOW } });
+  await call(handler, '/v1/search?q=limited-live&limit=5');
+  const detail = await call(handler, '/v1/repos/acme/limited-live');
+  assert.equal(detail.status, 503, detail.text);
+  assert.equal(detail.body?.error.code, 'UPSTREAM_LIMITED');
+  assert.equal(detail.headers.get('retry-after'), '45');
+});
+
 test('API: bookmark collections, bookmarks, likes/follows, and strict user isolation', async () => {
   const { handler, ids } = await seedPublished();
   const alice = await login(handler, 'device-alice-0001');
