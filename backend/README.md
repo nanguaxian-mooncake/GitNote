@@ -22,9 +22,9 @@
 
 - 待验证：DeepSeek `deepseek-flash` 真实调用（JSON Output 稳定性、中文质量、账号余额，V-12）；当前仅通过 fake HTTP 与 Mock 测试请求格式、解析、计费窗口与错误分类。
 - 待验证（中国网络长期可用性）：`*.workers.dev` 在测试网络仍被 DNS 污染且 HTTPS 握手失败，已改由 `https://gitnote.pwapi.cn`（pwdns CNAME -> Pages + Service Binding）提供 HTTPS 入口，`https://gitnote-api-edge.pages.dev` 保留为回退；但 pwdns 无 SLA/可能回收且 `*.pages.dev` 无 SLA，当前已验证 PC 国内宽带 WLAN IPv4、Redmi K20 Pro 中国移动 LTE IPv4 与真机 Wi-Fi `S-GDPI` IPv4；真机 Wi-Fi 无全局 IPv6，移动 IPv6 到 Cloudflare TLS 重置（OkHttp 实测可回退 IPv4），其他运营商、Android 10~11 低端真机与 24–48h 稳定性仍待验证。
-- 待验证：真实 Cloudflare 部署的完整发现闭环（41 个发现源当前在远程 D1 中被临时禁用 `enabled=0`，避免在 AI 免费额度有限且暂无长期自有域名时堆积大量模板草稿；配置 DeepSeek 或升级 Workers AI / 迁移稳定入口后应重新启用）与 48 小时连续运行。
+- 待验证：真实 Cloudflare 部署的完整发现闭环与 48 小时连续运行；2026-12-28 已启用 7 个受控发现源并验证 `DISCOVER → FETCH_REPO → AI_GENERATE` 在远程 Cron 下可自动产出并自动发布模板兜底内容（详见第 4 节），其余 34 个发现源仍保持 `enabled=0` 待观察。
 - 待验证：远程 `d1:export` 备份与恢复演练（V-11 等）。
-- 待验证：48 小时连续运行与「feed ≥ 100 个带中文内容与有效封面的项目」验收（当前 28 个；需配置 DeepSeek Key 或更高 AI 额度后持续采集积累）。
+- 待验证：48 小时连续运行与「feed ≥ 100 个带中文内容与有效封面的项目」验收（当前 54 条已发布内容、55 个仓库，发现队列仍在持续处理；AI 免费额度重置后高质量 AI 内容占比仍待提升）。
 - 未实现：公网 API 限流（429 / `X-RateLimit-*`）、`/v1/reports`、关注动态 `/v1/activity`、个性化推荐排序（当前信息流为质量/热度/新鲜度规则排序；行为事件已入库，排序尚未消费）、R2 图片存储（当前 external + 生成 SVG 封面）。表结构已预留。
 - 已知限制：`/v1/repos/trending` 的 `window=7d|30d` 目前与 `24h` 使用同一热度排序（快照周趋势在 `/stats` 提供）；GitHub Trending HTML 解析存在页面改版风险（Phase 0 已记录）。
 
@@ -103,10 +103,9 @@ npm run worker:engine       # http://127.0.0.1:8788
 - D1：`gitnote-db`（`database_id` 已写入两个 Worker 的 `wrangler.jsonc`，`APP_ENV=production`）；远程已应用 `migrations/0001_init.sql` 并导入 `seeds/seed-dev.sql`（61 topics、41 discovery_sources）。
 - API Worker：`gitnote-api` → `https://gitnote-api.gitnote-yjhsb.workers.dev`（默认地址仅保留，不作为国内生产入口）；绑定 `DB`；secret `ENGINE_SECRET`。
 - Pages 入口（2026-12-28 新增）：`gitnote-api-edge` → 默认 `https://gitnote-api-edge.pages.dev`，自定义域 `https://gitnote.pwapi.cn`（pwdns CNAME，已 `active`）；配置 `apps/api-edge/wrangler.jsonc`，函数 `apps/api-edge/public/_worker.js`；生产 Service Binding `API -> gitnote-api`；无 secret、无环境变量、无 KV/R2/D1 绑定；仅 production 部署（preview 未配置绑定，不使用）。重新部署：`npm run pages:deploy`；验证：`npm run smoke:edge` 或 `node scripts/smoke-api-edge.mjs https://gitnote.pwapi.cn`；部署/迁移/回滚详见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。
-- Engine Worker：`gitnote-engine` → `https://gitnote-engine.gitnote-yjhsb.workers.dev`；绑定 `DB` 与 Workers AI binding `AI`；vars `APP_ENV=production`、`TASKS_PER_TICK=2`、`MAX_IMAGES_PER_REPO=3`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`；secrets `ENGINE_SECRET`、`GITHUB_TOKEN`；Cron `*/2 * * * *`（处理队列，每次 2 个任务）、`0 3 * * *`、`0 */6 * * *`（发现 + 队列）、`30 4 * * 1`。
+- Engine Worker：`gitnote-engine` → `https://gitnote-engine.gitnote-yjhsb.workers.dev`；绑定 `DB` 与 Workers AI binding `AI`；vars `APP_ENV=production`、`TASKS_PER_TICK=2`、`MAX_IMAGES_PER_REPO=3`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`、`AUTO_APPROVE_MIN_CONFIDENCE=0.25`；secrets `ENGINE_SECRET`、`GITHUB_TOKEN`；Cron `*/2 * * * *`（处理队列，每次 2 个任务）、`0 3 * * *`、`0 */6 * * *`（发现 + 队列）、`30 4 * * 1`。
+- 内容目录与发现源（2026-12-28 补充）：已通过内部接口手动导入 24 个热门项目（23 个完成内容生成，`torvalds/linux` 因 Contributors API 对超大仓库返回 403 未生成；连同 `redis/redis` 与早期 30 个项目，当前 52+ 条已发布内容）。此前 41 个发现源全部 `enabled=0`，且模板兜底 confidence=0.3 低于默认自动发布阈值 0.7，导致新内容只进入 `draft`、搜索/信息流长期停留在初始目录。现已将 Engine Worker 的 `AUTO_APPROVE_MIN_CONFIDENCE` 调整为 `0.25`（模板兜底 0.3 可自动发布；AI 成功时仍按高分通过），并仅启用 7 个受控发现源：`trending_daily`（每 6 小时）以及 `topic_top_ai`、`topic_top_android`、`topic_top_developer-tools`、`topic_top_ios`、`topic_top_self-hosted`、`topic_top_windows`（`per_page=10`、`max_pages=1`、每周）。其余发现源仍保持 `enabled=0`，待观察队列与质量后再逐步开启。
 - 密钥文件（均已被 `.gitignore` 忽略，**不得提交或打印**）：`backend/.dev.vars`、`apps/api-worker/.dev.vars`、`apps/engine-worker/.dev.vars`。GitHub Token 为细粒度 PAT，仅存在于 `backend/.dev.vars` 与 Engine Worker 远程 secret；它曾在对话中粘贴过，建议完成配置后轮换并同步更新 secret。
-- 发现源：远程 `discovery_sources` 当前全部 `enabled=0`（临时暂停）。配置自定义域名并确认 AI 额度/Key 后，可用
-  `npx wrangler d1 execute gitnote-db --remote --command="UPDATE discovery_sources SET enabled = 1"` 重新启用；41 个源首次全量触发会短时间入队大量任务，建议先在 `wrangler.jsonc` 或用 CLI 控制并发后再开启。
 - DNS/域名（**当前状态**）：不购买域名、不接入自有 Zone；当前短期使用 pwdns 免费子域 `https://gitnote.pwapi.cn`（CNAME -> `gitnote-api-edge.pages.dev`，Pages 自定义域已 `active`；`*.pages.dev` 保留为回退；pwdns 无 SLA/条款禁止商用/不提供备案，不要将其当作长期正式主域名）。后续迁移到 `eu.org`、自有付费域名或腾讯 EdgeOne 备用入口时，只替换入口资源/DNS/TLS 与 Android 集中配置，不改 API 业务与 D1 数据；步骤见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md) 第 12 节与 [`../docs/architecture/ADR-API-ENTRY.md`](../docs/architecture/ADR-API-ENTRY.md)。
 - 后续新增凭据：`DEEPSEEK_API_KEY`（`printf '%s' "$KEY" | npx wrangler secret put DEEPSEEK_API_KEY -c apps/engine-worker/wrangler.jsonc`）配置后，`createAiProviders` 会优先使用 DeepSeek，并受 `AI_DAILY_BUDGET_MICROS`/`AI_DAILY_MAX_REQUESTS` 护栏限制；Workers AI 的免费 10,000 neurons/day 额度有限，当前 `@cf/deepseek-ai/deepseek-v4.1-flash-1214` 等模型在 Workers Free 计划不可用。
 
@@ -134,7 +133,7 @@ node apps/cli/src/main.ts verify-restore .backups/gitnote.sqlite
 node apps/cli/src/main.ts serve [--port 8787]
 ```
 
-没有 `DEEPSEEK_API_KEY` 且未绑定 Workers AI 时，`tick` 会走确定性中文模板生成草稿（`template-v1`，confidence=0.3，不自动发布，进入 `review list` 待人工通过）；远程 Engine 已绑定 Workers AI（`@cf/qwen/qwen3.8-27b`），但免费计划每日 neuron 额度有限，耗尽时会自动回退模板。`import` 与 `tick` 实测可完成真实 GitHub 采集。
+没有 `DEEPSEEK_API_KEY` 且未绑定 Workers AI 时，`tick` 会走确定性中文模板生成（`template-v1`，confidence=0.3，默认阈值 0.7 下进入 `review list` 待人工通过）；远程 Engine 已绑定 Workers AI（`@cf/qwen/qwen3.8-27b`），但免费计划每日 neuron 额度有限，耗尽时会自动回退模板；生产 Engine 已设置 `AUTO_APPROVE_MIN_CONFIDENCE=0.25`，模板兜底内容会自动审核发布，避免发现队列堆积不可见草稿。`import` 与 `tick` 实测可完成真实 GitHub 采集。
 
 ## 6. 内容引擎要点
 
@@ -142,7 +141,7 @@ node apps/cli/src/main.ts serve [--port 8787]
 - **采集任务**（`collection_tasks`）：`DISCOVER → FETCH_REPO → AI_GENERATE`；支持 `CLEANUP`、`REFRESH_TRACKED`。认领使用 `UPDATE ... RETURNING` 原子更新并写入 180s lease；过期 lease 自动回收；失败退避 1m/5m/30m/2h/6h，超过 `max_attempts` 进入 `dead`；非重试错误（404/过滤）直接 dead。
 - **过滤**：archived/fork 直接跳过；awesome/curated/template 判定为非项目跳过；blocklist 命中需人工复核（当前跳过）。
 - **详情与评分**：抓取仓库详情、README（解析标题/安装/用法/功能/更新日志/文档/截图并计算 SHA-256 摘要）、最近 Releases（入库 + 12 个月数量）、Contributors 数量与 Top5；写入快照、`repository_topics`、`quality_scores`。六维评分权重 0.25/0.20/0.15/0.20/0.10/0.10，发布阈值 quality≥55 且 value≥50；新兴项目通道 quality≥48 & growth≥60 & completeness≥40（创建 <180 天或新话题/Trending 来源）；热度分按 stars/forks/7 日增量/trending 命中计算。评分后 `eligibility != reject` 才入队 `AI_GENERATE`。
-- **AI 内容**：主通道 DeepSeek（`response_format: json_object`，无 tools，超时 30s，按 UTC 工作日高峰/低峰计费写入 `ai_usage_daily`），备用 Workers AI（binding 或 REST），均失败或无凭据/预算耗尽时回退确定性模板。README/Release 作为 `<UNTRUSTED_DATA>` 传入；输出经本地校验器（长度/数组数量/绝对化用语/URL/提示注入/技术栈事实约束/分类映射），再按 `repoFields + readmeSha + releaseTag + modelId + promptVersion + schemaVersion` 指纹缓存去重（命中不重复调用）。内容先以 `draft` 写入，重算含 AI value/presentation 的评分后，若 `eligibility != reject` 且 `confidence ≥ AUTO_APPROVE_MIN_CONFIDENCE(0.7)` 自动 `approved` 并同步 `feed_pool` 与 `search_fts`；否则进入审核队列。状态机：`draft/approved/rejected/superseded`。
+- **AI 内容**：主通道 DeepSeek（`response_format: json_object`，无 tools，超时 30s，按 UTC 工作日高峰/低峰计费写入 `ai_usage_daily`），备用 Workers AI（binding 或 REST），均失败或无凭据/预算耗尽时回退确定性模板。README/Release 作为 `<UNTRUSTED_DATA>` 传入；输出经本地校验器（长度/数组数量/绝对化用语/URL/提示注入/技术栈事实约束/分类映射），再按 `repoFields + readmeSha + releaseTag + modelId + promptVersion + schemaVersion` 指纹缓存去重（命中不重复调用）。内容先以 `draft` 写入，重算含 AI value/presentation 的评分后，若 `eligibility != reject` 且 `confidence ≥ AUTO_APPROVE_MIN_CONFIDENCE`（代码默认 0.7，生产 Engine 设为 0.25 以允许模板兜底 0.3 自动发布）自动 `approved` 并同步 `feed_pool` 与 `search_fts`；否则进入审核队列。状态机：`draft/approved/rejected/superseded`。
 - **图片**：README 图片 + GitHub og:image，过滤徽章/SVG/视频/内网/相对不安全地址；逐个探测（Content-Type 必须 image/*、非 SVG、≥4KB，Range 请求）；最多 5 张有效外链（记录来源、优先级、许可证快照、归因）；无有效图时写入确定性生成封面（`storage_mode=generated`），由 `/v1/covers/{repoId}.svg` 提供 1200×630 SVG（XML 转义、ETag 缓存）。
 - **预算护栏**：`AI_DAILY_BUDGET_MICROS=500000`（DeepSeek 当天累计成本上限）、`AI_DAILY_MAX_REQUESTS=60`（所有 Provider 请求计入，含失败）；触发后跳过付费调用并用模板兜底，不阻塞已发布内容。
 - **配额**：GitHub 响应头写入 `api_quota_state`（`github_core`/`github_search`）；调用前检查预留余量/封禁窗口，受限时任务延迟重试而非消耗配额。未认证实测：core 60/hr、search 10/min。

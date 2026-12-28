@@ -21,6 +21,7 @@
     "APP_ENV": "production",
     "TASKS_PER_TICK": "2",
     "MAX_IMAGES_PER_REPO": "3",
-    "WORKERS_AI_MODEL": "@cf/qwen/qwen3.8-27b"
+    "WORKERS_AI_MODEL": "@cf/qwen/qwen3.8-27b",
+    "AUTO_APPROVE_MIN_CONFIDENCE": "0.25"
   }
 }
