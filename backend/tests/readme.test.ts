@@ -325,7 +325,7 @@ test('README: daily translation limit is enforced and lazy hydration fetches raw
 test('README translation helpers: protect placeholders, chunk long docs, reject lost placeholders', async () => {
   const markdown = `# Title\n\n${'Long paragraph about local-first notes. '.repeat(12)}\n\n\`\`\`js\nconst x = 1;\n\`\`\`\n\n[Link](https://example.com/a) and \`inline\`.\n`;
   const prepared = protectMarkdown(markdown);
-  assert.ok(prepared.text.includes('@@GNBLOCK'));
+  assert.ok(prepared.text.includes('⟦B'));
   assert.ok(!prepared.text.includes('const x = 1;'));
   assert.equal(restoreMarkdown(prepared.text, prepared.tokens), markdown);
 

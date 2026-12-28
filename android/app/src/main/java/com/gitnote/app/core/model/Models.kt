@@ -481,3 +481,23 @@ data class SearchHistoryEntry(
     val query: String,
     val searchedAt: Long,
 )
+
+@Serializable
+data class AiKeyStatusDto(
+    val configured: Boolean = false,
+    val provider: String = "siliconflow",
+    @SerialName("model_id") val modelId: String = "",
+    val status: String = "none",
+    @SerialName("key_hint") val keyHint: String? = null,
+    @SerialName("last_verified_at") val lastVerifiedAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("encryption_ready") val encryptionReady: Boolean = false,
+    @SerialName("free_only") val freeOnly: Boolean = true,
+    @SerialName("daily_request_limit") val dailyRequestLimit: Int = 0,
+    @SerialName("daily_token_limit") val dailyTokenLimit: Int = 0,
+)
+
+@Serializable
+data class AiKeyPut(
+    @SerialName("api_key") val apiKey: String,
+)

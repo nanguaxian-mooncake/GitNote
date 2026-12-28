@@ -7,3 +7,8 @@ export * from './ai.ts';
 export * from './pipeline.ts';
 export * from './http-app.ts';
 export * from './engine.ts';
+export * from './ai-policy.ts';
+export * from './ai-guard.ts';
+export * from './siliconflow.ts';
+export * from './ai-providers.ts';
+export * from './similarity-service.ts';

@@ -24,6 +24,8 @@ import {
   updateSource,
 } from '../../../packages/adapters/src/storage.ts';
 import { isoFromMs, nowMs } from '../../../packages/domain/src/time.ts';
+import { SiliconFlowProvider } from '../../../packages/adapters/src/siliconflow.ts';
+import { SILICONFLOW_TRANSLATE_MODEL } from '../../../packages/adapters/src/ai-policy.ts';
 
 const BACKEND_ROOT = resolve(import.meta.dirname, '../../..');
 
@@ -103,6 +105,7 @@ function printJson(value: unknown): void {
 function logEnvSummary(): void {
   const parts = [
     `GITHUB_TOKEN=${process.env.GITHUB_TOKEN ? 'set' : 'unset'}`,
+    `SILICONFLOW_API_KEY=${process.env.SILICONFLOW_API_KEY ? 'set' : 'unset'}`,
     `DEEPSEEK_API_KEY=${process.env.DEEPSEEK_API_KEY ? 'set' : 'unset'}`,
     process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN ? 'WORKERS_AI=set' : 'WORKERS_AI=unset',
   ];
@@ -221,10 +224,57 @@ function buildCliDeps(db: Db) {
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
     WORKERS_AI_MODEL: process.env.WORKERS_AI_MODEL,
     AI_PROVIDER: process.env.AI_PROVIDER,
-    AI_DAILY_BUDGET_MICROS: process.env.AI_DAILY_BUDGET_MICROS,
+    AI_ENABLED: process.env.AI_ENABLED,
+    AI_ALLOW_PAID_MODELS: process.env.AI_ALLOW_PAID_MODELS,
+    AI_README_TRANSLATE_ENABLED: process.env.AI_README_TRANSLATE_ENABLED,
+    AI_CONTENT_ENABLED: process.env.AI_CONTENT_ENABLED,
+    AI_EMBEDDING_ENABLED: process.env.AI_EMBEDDING_ENABLED,
+    AI_RERANK_ENABLED: process.env.AI_RERANK_ENABLED,
+    AI_SIMILARITY_ENABLED: process.env.AI_SIMILARITY_ENABLED,
+    SILICONFLOW_API_KEY: process.env.SILICONFLOW_API_KEY,
+    SILICONFLOW_BASE_URL: process.env.SILICONFLOW_BASE_URL,
+    SILICONFLOW_TRANSLATE_MODEL: process.env.SILICONFLOW_TRANSLATE_MODEL,
+    SILICONFLOW_EMBED_MODEL: process.env.SILICONFLOW_EMBED_MODEL,
+    SILICONFLOW_RERANK_MODEL: process.env.SILICONFLOW_RERANK_MODEL,
+    SILICONFLOW_TIMEOUT_MS: process.env.SILICONFLOW_TIMEOUT_MS,
+    SILICONFLOW_MAX_RETRIES: process.env.SILICONFLOW_MAX_RETRIES,
     AI_DAILY_MAX_REQUESTS: process.env.AI_DAILY_MAX_REQUESTS,
+    AI_DAILY_MAX_TOKENS: process.env.AI_DAILY_MAX_TOKENS,
+    AI_README_TRANSLATE_DAILY_REQUESTS: process.env.AI_README_TRANSLATE_DAILY_REQUESTS,
+    AI_README_TRANSLATE_DAILY_TOKENS: process.env.AI_README_TRANSLATE_DAILY_TOKENS,
+    AI_CONTENT_DAILY_REQUESTS: process.env.AI_CONTENT_DAILY_REQUESTS,
+    AI_EMBEDDING_DAILY_REQUESTS: process.env.AI_EMBEDDING_DAILY_REQUESTS,
+    AI_EMBEDDING_DAILY_TOKENS: process.env.AI_EMBEDDING_DAILY_TOKENS,
+    AI_RERANK_DAILY_REQUESTS: process.env.AI_RERANK_DAILY_REQUESTS,
+    AI_RERANK_DAILY_TOKENS: process.env.AI_RERANK_DAILY_TOKENS,
+    AI_MAX_CONCURRENCY: process.env.AI_MAX_CONCURRENCY,
+    AI_MAX_INPUT_CHARS: process.env.AI_MAX_INPUT_CHARS,
+    AI_CIRCUIT_FAILURE_THRESHOLD: process.env.AI_CIRCUIT_FAILURE_THRESHOLD,
+    AI_CIRCUIT_COOLDOWN_SECONDS: process.env.AI_CIRCUIT_COOLDOWN_SECONDS,
+    AI_DAILY_BUDGET_MICROS: process.env.AI_DAILY_BUDGET_MICROS,
     AUTO_APPROVE_MIN_CONFIDENCE: process.env.AUTO_APPROVE_MIN_CONFIDENCE,
   });
+}
+
+async function cmdAiCheck(): Promise<void> {
+  loadDevVars();
+  logEnvSummary();
+  if (!process.env.SILICONFLOW_API_KEY) {
+    throw new Error(
+      'SILICONFLOW_API_KEY 未配置。请在 backend/.dev.vars 或环境变量中设置（生产使用 wrangler secret put SILICONFLOW_API_KEY），不要把 Key 提交到仓库。',
+    );
+  }
+  const modelId = process.env.SILICONFLOW_TRANSLATE_MODEL || SILICONFLOW_TRANSLATE_MODEL;
+  const provider = new SiliconFlowProvider({
+    apiKey: process.env.SILICONFLOW_API_KEY,
+    modelId,
+    baseUrl: process.env.SILICONFLOW_BASE_URL,
+    timeoutMs: Number(process.env.SILICONFLOW_TIMEOUT_MS) || 15_000,
+    maxRetries: 0,
+  });
+  const result = await provider.probe();
+  printJson({ provider: 'siliconflow', model_id: modelId, ...result });
+  if (!result.ok) process.exitCode = 1;
 }
 
 async function cmdTick(db: Db, args: ParsedArgs): Promise<void> {
@@ -409,8 +459,37 @@ async function cmdServe(dbPath: string, args: ParsedArgs): Promise<void> {
       DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
       DEEPSEEK_MODEL: process.env.DEEPSEEK_MODEL,
       DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL,
+      CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+      CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
       WORKERS_AI_MODEL: process.env.WORKERS_AI_MODEL,
       AI_PROVIDER: process.env.AI_PROVIDER,
+      AI_ENABLED: process.env.AI_ENABLED,
+      AI_ALLOW_PAID_MODELS: process.env.AI_ALLOW_PAID_MODELS,
+      AI_README_TRANSLATE_ENABLED: process.env.AI_README_TRANSLATE_ENABLED,
+      AI_CONTENT_ENABLED: process.env.AI_CONTENT_ENABLED,
+      AI_EMBEDDING_ENABLED: process.env.AI_EMBEDDING_ENABLED,
+      AI_RERANK_ENABLED: process.env.AI_RERANK_ENABLED,
+      AI_SIMILARITY_ENABLED: process.env.AI_SIMILARITY_ENABLED,
+      SILICONFLOW_API_KEY: process.env.SILICONFLOW_API_KEY,
+      SILICONFLOW_BASE_URL: process.env.SILICONFLOW_BASE_URL,
+      SILICONFLOW_TRANSLATE_MODEL: process.env.SILICONFLOW_TRANSLATE_MODEL,
+      SILICONFLOW_EMBED_MODEL: process.env.SILICONFLOW_EMBED_MODEL,
+      SILICONFLOW_RERANK_MODEL: process.env.SILICONFLOW_RERANK_MODEL,
+      SILICONFLOW_TIMEOUT_MS: process.env.SILICONFLOW_TIMEOUT_MS,
+      SILICONFLOW_MAX_RETRIES: process.env.SILICONFLOW_MAX_RETRIES,
+      AI_DAILY_MAX_REQUESTS: process.env.AI_DAILY_MAX_REQUESTS,
+      AI_DAILY_MAX_TOKENS: process.env.AI_DAILY_MAX_TOKENS,
+      AI_README_TRANSLATE_DAILY_REQUESTS: process.env.AI_README_TRANSLATE_DAILY_REQUESTS,
+      AI_README_TRANSLATE_DAILY_TOKENS: process.env.AI_README_TRANSLATE_DAILY_TOKENS,
+      AI_CONTENT_DAILY_REQUESTS: process.env.AI_CONTENT_DAILY_REQUESTS,
+      AI_EMBEDDING_DAILY_REQUESTS: process.env.AI_EMBEDDING_DAILY_REQUESTS,
+      AI_EMBEDDING_DAILY_TOKENS: process.env.AI_EMBEDDING_DAILY_TOKENS,
+      AI_RERANK_DAILY_REQUESTS: process.env.AI_RERANK_DAILY_REQUESTS,
+      AI_RERANK_DAILY_TOKENS: process.env.AI_RERANK_DAILY_TOKENS,
+      AI_MAX_CONCURRENCY: process.env.AI_MAX_CONCURRENCY,
+      AI_MAX_INPUT_CHARS: process.env.AI_MAX_INPUT_CHARS,
+      AI_CIRCUIT_FAILURE_THRESHOLD: process.env.AI_CIRCUIT_FAILURE_THRESHOLD,
+      AI_CIRCUIT_COOLDOWN_SECONDS: process.env.AI_CIRCUIT_COOLDOWN_SECONDS,
       README_TRANSLATE_ENABLED: process.env.README_TRANSLATE_ENABLED,
       README_TRANSLATE_DAILY_LIMIT: process.env.README_TRANSLATE_DAILY_LIMIT,
       README_TRANSLATE_MAX_CHARS: process.env.README_TRANSLATE_MAX_CHARS,
@@ -481,6 +560,7 @@ function printHelp(): void {
   tasks [--status pending]        列出任务队列
   metrics [--day YYYY-MM-DD]      查看每日指标摘要
   maintenance                     清理过期数据并输出指标
+  ai-check                        使用真实 SiliconFlow Key 做服务可用性检测
   backup [--out file.sqlite]      本地 SQLite VACUUM INTO 逻辑备份
   verify-restore <backup.sqlite>  复制到临时目录并校验完整性
   serve [--port 8787]             启动本地 API 服务
@@ -509,6 +589,7 @@ async function main(): Promise<void> {
     return cmdVerifyRestore(backup);
   }
   if (command === 'serve') return cmdServe(dbPath, args);
+  if (command === 'ai-check') return cmdAiCheck();
 
   const db = openDb(dbPath);
   try {

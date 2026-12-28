@@ -1,6 +1,7 @@
 package com.gitnote.app.data
 
 import com.gitnote.app.core.database.GitNoteDatabase
+import com.gitnote.app.core.model.AiKeyStatusDto
 import com.gitnote.app.core.model.AppUpdateDto
 import com.gitnote.app.core.model.BrowsingHistoryEntry
 import com.gitnote.app.core.model.CardDto
@@ -357,6 +358,12 @@ class GitNoteRepository(
     suspend fun fetchMe(): ApiResult<MeDto> = api.me()
 
     suspend fun updateDisplayName(name: String): ApiResult<MeDto> = api.patchDisplayName(name)
+
+    suspend fun aiKeyStatus(): ApiResult<AiKeyStatusDto> = api.aiKeyStatus()
+
+    suspend fun saveAiKey(apiKey: String): ApiResult<AiKeyStatusDto> = api.putAiKey(apiKey)
+
+    suspend fun deleteAiKey(): ApiResult<AiKeyStatusDto> = api.deleteAiKey()
 
     private suspend fun syncPreferences(patch: PreferencesPatch): ApiResult<PreferencesDto> {
         val token = when (val auth = api.ensureToken(false)) {

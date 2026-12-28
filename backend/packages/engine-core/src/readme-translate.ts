@@ -1,6 +1,7 @@
-const TOKEN_PATTERN = /@@GN(?:BLOCK|INLINE|LINK|TAG)\d+@@/g;
-const TOKEN_SPLIT_PATTERN = /(@@GN(?:BLOCK|INLINE|LINK|TAG)\d+@@)/g;
-const SINGLE_TOKEN_PATTERN = /^@@GN(?:BLOCK|INLINE|LINK|TAG)\d+@@$/;
+// Unicode brackets U+27E6/U+27E7 are preserved far more reliably by translation models than ASCII tokens.
+const TOKEN_PATTERN = /⟦[BILT]\d+⟧/g;
+const TOKEN_SPLIT_PATTERN = /(⟦[BILT]\d+⟧)/g;
+const SINGLE_TOKEN_PATTERN = /^⟦[BILT]\d+⟧$/;
 
 export interface MarkdownTranslationChunking {
   protectedText: string;
@@ -16,7 +17,7 @@ export function protectMarkdown(markdown: string): { text: string; tokens: Map<s
   const tokens = new Map<string, string>();
   let counter = 0;
   const put = (kind: 'BLOCK' | 'INLINE' | 'LINK' | 'TAG', value: string): string => {
-    const token = `@@GN${kind}${counter++}@@`;
+    const token = `⟦${kind[0]}${counter++}⟧`;
     tokens.set(token, value);
     return token;
   };
@@ -29,7 +30,7 @@ export function protectMarkdown(markdown: string): { text: string; tokens: Map<s
   text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, (match) => put('BLOCK', match));
   text = text.replace(/!\[[^\]]*\]\[[^\]]*\]/g, (match) => put('BLOCK', match));
   text = text.replace(/`[^`\n]+`/g, (match) => put('INLINE', match));
-  text = text.replace(/\]\(\s*[^)\s]+(?:\s+["'][^"']*["'])?\s*\)/g, (match) => put('LINK', match));
+  text = text.replace(/\]\(((?:[^()\n]|\([^()\n]*\))*)\)/g, (match, inner: string) => (inner.trim().length > 0 ? `](${put('LINK', inner)})` : match));
   text = text.replace(/^\s{0,3}\[[^\]]+\]:\s*\S+.*$/gm, (match) => put('LINK', match));
   text = text.replace(/\bhttps?:\/\/[^\s<>()]+/g, (match) => put('LINK', match));
   text = text.replace(/\bwww\.[^\s<>()]+\.[A-Za-z]{2,}[^\s<>()]*/g, (match) => put('LINK', match));
@@ -76,12 +77,18 @@ function splitLongSegment(segment: string, maxChars: number): string[] {
   return parts;
 }
 
-export function chunkProtectedMarkdown(protectedText: string, maxChars = 3600): string[] {
+export function chunkProtectedMarkdown(protectedText: string, maxChars = 1800): string[] {
   const paragraphs = protectedText.split(/(\n{2,})/);
   const chunks: string[] = [];
   let current = '';
   for (const paragraph of paragraphs) {
     if (!paragraph) continue;
+    if (/⟦T\d+⟧/.test(paragraph) && !/⟦[BIL]\d+⟧/.test(paragraph) && !hasTranslatableText(paragraph)) {
+      if (current.trim()) chunks.push(current);
+      current = '';
+      chunks.push(paragraph);
+      continue;
+    }
     if (current.length + paragraph.length > maxChars && current.trim()) {
       chunks.push(current);
       current = '';
@@ -110,7 +117,7 @@ export function chunkProtectedMarkdown(protectedText: string, maxChars = 3600): 
   return chunks.filter((chunk) => chunk.trim().length > 0);
 }
 
-export function prepareMarkdownTranslation(markdown: string, maxChars = 3600): MarkdownTranslationChunking {
+export function prepareMarkdownTranslation(markdown: string, maxChars = 1800): MarkdownTranslationChunking {
   const { text, tokens } = protectMarkdown(markdown);
   return { protectedText: text, tokens, chunks: chunkProtectedMarkdown(text, maxChars) };
 }
@@ -136,7 +143,7 @@ export function missingTokens(sourceChunk: string, translatedChunk: string): str
 export async function translateMarkdownChunks(
   markdown: string,
   translateChunk: (chunk: string, index: number, total: number) => Promise<string>,
-  options: { maxChars?: number; maxChunks?: number } = {},
+  options: { maxChars?: number; maxChunks?: number; maxMissingTokenRetries?: number } = {},
 ): Promise<{
   markdown: string;
   partial: boolean;
@@ -144,7 +151,7 @@ export async function translateMarkdownChunks(
   chunksTranslated: number;
   maxChars: number;
 }> {
-  const maxChars = Math.max(800, Math.min(options.maxChars ?? 3600, 8000));
+  const maxChars = Math.max(800, Math.min(options.maxChars ?? 1800, 8000));
   const maxChunks = Math.max(1, Math.min(options.maxChunks ?? 8, 24));
   const prepared = prepareMarkdownTranslation(markdown, maxChars);
   const total = prepared.chunks.length;
@@ -152,6 +159,23 @@ export async function translateMarkdownChunks(
     return { markdown, partial: false, chunksTotal: 0, chunksTranslated: 0, maxChars };
   }
   const limit = Math.min(total, maxChunks);
+  const retryLimit = Math.max(0, Math.min(options.maxMissingTokenRetries ?? 0, 2));
+  const normalizeTranslation = (raw: string): string => {
+    let value = raw.replace(/\r\n/g, '\n').trim();
+    const wrapped = /^```(?:markdown|md)?\n([\s\S]*?)\n```$/i.exec(value);
+    if (wrapped) value = wrapped[1]!;
+    return value;
+  };
+  const translateStrict = async (source: string, index: number): Promise<string> => {
+    let translated = '';
+    let missing: string[] = [];
+    for (let attempt = 0; attempt <= retryLimit; attempt++) {
+      translated = normalizeTranslation(await translateChunk(source, index, total));
+      missing = missingTokens(source, translated);
+      if (missing.length === 0) return translated;
+    }
+    throw new Error(`translation_lost_placeholders:${missing.slice(0, 3).join(',')}`);
+  };
   let output = '';
   let translatedCount = 0;
   for (let index = 0; index < total; index++) {
@@ -160,17 +184,30 @@ export async function translateMarkdownChunks(
       output += chunk;
       continue;
     }
-    const raw = await translateChunk(chunk, index, total);
-    let translated = raw.replace(/\r\n/g, '\n').trim();
-    const wrapped = /^```(?:markdown|md)?\n([\s\S]*?)\n```$/i.exec(translated);
-    if (wrapped) translated = wrapped[1]!;
-    const missing = missingTokens(chunk, translated);
-    if (missing.length > 0) {
-      throw new Error(`translation_lost_placeholders:${missing.slice(0, 3).join(',')}`);
+    let translated: string;
+    try {
+      translated = await translateStrict(chunk, index);
+    } catch (error) {
+      const lostPlaceholders = error instanceof Error && error.message.startsWith('translation_lost_placeholders');
+      if (!lostPlaceholders || chunk.length <= 700) throw error;
+      const parts = chunkProtectedMarkdown(chunk, Math.max(400, Math.floor(chunk.length / 2)));
+      if (parts.length <= 1) throw error;
+      let combined = '';
+      for (const part of parts) {
+        if (!hasTranslatableText(part)) {
+          combined += part;
+          continue;
+        }
+        const leading = /^\n*/.exec(part)?.[0] ?? '';
+        const trailing = /\n*$/.exec(part)?.[0] ?? '';
+        combined += leading + (await translateStrict(part, index)) + trailing;
+      }
+      if (missingTokens(chunk, combined).length > 0) throw error;
+      translated = combined;
     }
     const leading = /^\n*/.exec(chunk)?.[0] ?? '';
     const trailing = /\n*$/.exec(chunk)?.[0] ?? '';
-    output += leading + translated + trailing;
+    output += leading + translated.trim() + trailing;
     translatedCount++;
   }
   return {

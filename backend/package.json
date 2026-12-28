@@ -15,6 +15,8 @@
     "worker:engine": "wrangler dev -c apps/engine-worker/wrangler.jsonc --local --port 8788 --persist-to .wrangler/state",
     "pages:deploy": "wrangler --cwd apps/api-edge pages deploy --force",
     "smoke:edge": "node scripts/smoke-api-edge.mjs",
+    "ai:check": "node --use-system-ca apps/cli/src/main.ts ai-check",
+    "verify:siliconflow": "node --use-system-ca scripts/verify-siliconflow.ts",
     "d1:migrate": "wrangler d1 migrations apply gitnote-db --local -c apps/api-worker/wrangler.jsonc --persist-to .wrangler/state",
     "d1:seed": "wrangler d1 execute gitnote-db --local -c apps/api-worker/wrangler.jsonc --persist-to .wrangler/state --file=seeds/seed-dev.sql",
     "d1:export": "wrangler d1 export gitnote-db --remote -c apps/api-worker/wrangler.jsonc --output=.backups/d1-export.sql"

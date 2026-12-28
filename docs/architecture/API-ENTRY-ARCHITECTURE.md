@@ -256,6 +256,19 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 | 0.2.1 修复内容 | 更新弹窗改用带 `MochiDialogDismissReason` 的 `MochiDialog` 重载并忽略 `Action` 关闭（旧重载在 action 后会再触发 `onDismissRequest`，导致权限引导/等待安装阶段弹窗消失并误记忽略版本）；`READY/NEED_PERMISSION/INSTALLING` 阶段不再记忽略版本；新增 `Lifecycle.Event.ON_RESUME` 权限返回检测，已授权自动继续调起系统安装器，未授权保留弹窗；`AppUpdateManager.canInstallPackages()` |
 | 应用内更新真机验证 | Redmi K20 Pro（Android 14，生产 `https://gitnote.pwapi.cn` + GitHub Release）：① 同签名临时 0.1.9(1) 测试包 → 启动自动弹窗 0.2.0 → 下载/校验 → 无权限跳转系统设置 + MIUI 二次确认 → 系统安装器升级 0.2.0，引导状态与浏览历史保留；② 正式 0.2.0 → 「检查更新」发现 0.2.1(3) → 下载校验 → 系统安装器升级 0.2.1，浏览历史/引导状态保留，我的页显示「当前已是最新版本 0.2.1」；③ 修复后同签名测试包（`versionCode=2`）默认拒绝权限 → 点击“安装更新”进入权限设置 → 授权返回后自动调起系统安装器 → 安装正式 0.2.1(3)，无需再次点击；各阶段 logcat 无崩溃；详见 `android/README.md` |
 
+
+### 7.5 硅基流动 AI 服务接入记录（2026-12-29，已部署并完成真实接口验证）
+
+| 项目 | 结果 |
+| --- | --- |
+| 当前状态 | 已部署生产：远程 D1 已应用 `0005_ai_service.sql`、`0006_user_ai_keys.sql`；API Worker 版本 `dfacc35e-31ef-41f9-8978-de1286562576`，Engine Worker 版本 `15266039-6903-4058-8220-c7275eddb152`；API Worker secrets 已配置 `SILICONFLOW_API_KEY`、`AI_KEY_ENCRYPTION_SECRET`；`/internal/ai/probe` 真实返回 200，`/internal/ai/status` 反映超时 45000ms、用户 Key 加密可用、免费模型白名单与默认关闭 embedding/rerank |
+| 新增 D1 迁移 | `0005_ai_service.sql`：`readme_translations.cache_version`、`ai_call_logs`、`ai_feature_usage_daily`、`ai_circuit_state`、`ai_task_locks`、`repo_embeddings`；`0006_user_ai_keys.sql`：`user_ai_keys`（AES-256-GCM 密文、尾号、验证状态，无明文）、`user_ai_usage_daily`、`ai_call_logs.user_id` 与索引；均前向兼容 |
+| 模型与费用策略 | 仅白名单 `tencent/Hunyuan-MT-7B`（翻译）、`BAAI/bge-m3`（embedding）、`BAAI/bge-reranker-v2-m3`（rerank），官方价格页 2026-12-28 显示免费；Pro/ 收费版本与未知模型永远拒绝；`AI_ALLOW_PAID_MODELS=0` 默认，免费模型失败不自动切收费模型；无实时价格 API，不伪造自动价格检测 |
+| 保护与访问 | `AI_ENABLED`、分功能开关、每日请求/Token、并发、超时（45s）、有界重试（网络/5xx，429/超时不自动重试）、输入上限、熔断、D1 任务锁/缓存去重、降级原文；占位符改为 Unicode `⟦B/I/L/Tn⟧` 并保持 Markdown 链接括号平衡，TAG 独占段原样保留，丢失占位符时最多重试 1 次并做一次有界分块降级；服务端 API Key 仅存 Worker Secret，Android 不内置 |
+| 用户自定义 API Key | 接口 `GET/PUT/DELETE /v1/me/ai-key`（需匿名登录，`private, no-store`，不回显 Key）：保存前用真实 `/v1/models` 校验，仅允许免费白名单 `tencent/Hunyuan-MT-7B`，AES-256-GCM 加密存 `user_ai_keys`（密钥 `AI_KEY_ENCRYPTION_SECRET`，缺失时拒绝保存不落明文）；每用户每日 60 次 / 60,000 tokens、并发 1；运行时 401/余额不足将该用户 Key 标为 `invalid`；注销匿名账号时删除密文与用量并解除日志关联；不影响全局熔断；Android 入口「我的 → AI 与翻译 → 我的翻译 API Key」，内存输入/密码遮罩/提交后清空，不写本机存储与日志 |
+| 测试与真实验证 | `npx tsc --noEmit` 通过；`npm test` 78 项全部通过；`npm run verify:siliconflow` 真实 Key 11/11 通过（vscode README 4/5 块、cjk=927、无占位符泄露；BGE-M3 1024 维、cosine 0.755 vs 0.444；Reranker top1=0.9978；质量集 embedding/rerank 与规则基线同为 1.0 无提升，默认仍关闭）；生产实测服务端 Key 翻译 `cli/cli`、`microsoft/vscode` 成功且 HTML 标签/链接保留；生产实测用户自有 Key 翻译 `kubernetes/kubernetes` 成功、日志无 Key、测试账号与 Key 已清理；Android `compileDebugKotlin testDebugUnitTest` 通过 |
+| 未完成/待用户决定 | Android 线上 0.2.1 APK 尚未包含新增入口（源码已实现并通过编译/单测，未构建发布新版本）；BGE-M3/Reranker/相似度默认关闭，需扩充质量集或业务确认后再开启；用户曾粘贴到聊天的 Key 建议在硅基流动控制台轮换后同步更新 `SILICONFLOW_API_KEY` Secret |
+
 ## 8. 中国网络测试记录（2026-12-28）
 
 > 仅记录实际执行的网络路径；未把海外结果当国内结果，未对未测试项作通过声明。测试时间约 2026-12-28 15:45–16:35（北京时间）。
@@ -431,7 +444,7 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 5. **未实现公网限流**：现有限流/配额护栏与 Phase 1 描述一致；入口层不添加限流。
 6. **配额**：Pages/Workers 免费额度与服务绑定是否重复计数尚无明确官方说明；当前流量远低于限额，按 50,000 API 调用/天保守估算。
 7. **Staging/Preview**：`staging` 构建类型与配置已预留但无 Staging 后端；Pages preview 绑定为 null，不使用。
-8. **D1/内容管线**：2026-12-28 已应用 `0004_readme_content.sql`、部署最新 API/Engine Worker（含 README 原文/翻译）；README 线上 AI 翻译成功输出仍待 Workers AI 免费额度重置或配置 DeepSeek 后验证。
+8. **D1/内容管线**：2026-12-28 已应用 `0004_readme_content.sql`、部署最新 API/Engine Worker（含 README 原文/翻译）；2026-12-29 SiliconFlow 接入已部署并配置真实 Key，D1 已应用 `0005_ai_service.sql`/`0006_user_ai_keys.sql`，线上英文 README 翻译与用户自有 Key 翻译已验证；向量/重排序真实质量集与规则基线持平，默认继续关闭。
 9. **Release 打包**：当前版本 `0.2.1(3)`，`isMinifyEnabled=false`；应用内更新需保持同一签名证书与 `applicationId`，后续版本递增 `versionCode` 并在 GitHub Release 提供 `gitnote-update.json`、`app-release.apk`、`app-release.apk.sha256`；正式发版前按需处理混淆等打包项。
 10. **Test artifacts**：本次 QA 临时截图/XML 与临时 AVD 已清理；当前远程 D1 中仅保留既有旧 QA 匿名账号 2 个，本任务测试账号均已清理。
 11. **pwdns 免费子域风险**：`gitnote.pwapi.cn` 仅用于零成本过渡/当前入口；pwdns 为小型公益平台，无 SLA、条款禁止商业牟利/企业商用且保留回收权、不提供备案，后缀不在 Public Suffix List。若平台停服/回收域名或需要备案/商业化，应按第 12 节迁移到 `eu.org` 或自有域名；保留 `pages.dev` 作为回退。

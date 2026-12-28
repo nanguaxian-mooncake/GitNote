@@ -106,7 +106,9 @@ fun ProfileScreen(
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showApiDialog by remember { mutableStateOf(false) }
+    var showAiKeyDialog by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
+    var aiKeyInput by remember { mutableStateOf("") }
     var apiInput by remember { mutableStateOf("") }
     var sheetMode by remember { mutableStateOf("") }
     var sheetToken by remember { mutableIntStateOf(0) }
@@ -268,6 +270,33 @@ fun ProfileScreen(
                     destructive = true,
                     chevron = true,
                     onClick = { showDeleteAllDialog = true },
+                )
+            }
+
+            val aiKey = state.aiKey
+            val aiKeySubtitle = when {
+                state.aiKeySaving -> "正在验证并保存 API Key…"
+                state.aiKeyLoading && aiKey == null -> "正在读取配置…"
+                aiKey == null -> "配置自己的免费翻译 API Key"
+                aiKey.status == "invalid" -> "API Key 已失效，点击重新配置"
+                aiKey.configured -> "已配置${aiKey.keyHint?.let { "（尾号 ${it.takeLast(4)}）" } ?: ""} · 仅用于免费翻译模型"
+                else -> "未配置 · 可使用自己的免费翻译额度"
+            }
+            MochiListSection(
+                header = "AI 与翻译",
+                footer = "配置你自己的硅基流动 API Key 后，中文 README 翻译会优先使用你的免费模型额度。Key 仅以加密形式保存在服务端，不写入本机。",
+                modifier = Modifier.padding(horizontal = 16.dp),
+            ) {
+                MochiListRow(
+                    title = "我的翻译 API Key",
+                    subtitle = aiKeySubtitle,
+                    leading = { MochiLucideIcon("sparkles", size = 18.dp) },
+                    chevron = true,
+                    onClick = {
+                        aiKeyInput = ""
+                        showAiKeyDialog = true
+                        vm.refreshAiKeyStatus()
+                    },
                 )
             }
 
@@ -494,6 +523,92 @@ fun ProfileScreen(
                 ),
             ),
         )
+    }
+
+    if (showAiKeyDialog) {
+        val aiKey = state.aiKey
+        val canSave = (aiKey?.encryptionReady ?: true) && aiKeyInput.trim().length >= 20 && !state.aiKeySaving
+        val statusLine = when {
+            aiKey == null -> if (state.aiKeyLoading) "正在读取当前配置…" else "尚未读取到配置状态，可直接填写并保存。"
+            aiKey.status == "invalid" -> "当前 API Key 已失效${aiKey.keyHint?.let { "（尾号 ${it.takeLast(4)}）" } ?: ""}，请重新填写。"
+            aiKey.configured -> "已配置 API Key${aiKey.keyHint?.let { "（尾号 ${it.takeLast(4)}）" } ?: ""}。输入新的 Key 可覆盖保存。"
+            else -> "尚未配置 API Key。"
+        }
+        val encryptionLine = if (aiKey != null && !aiKey.encryptionReady) "\n服务端暂未开启加密存储，暂时无法保存。" else ""
+        val limitLine = aiKey?.let {
+            "\n\n安全说明：Key 仅通过 HTTPS 发送到服务端并加密保存，不会写入本机或日志；仅用于免费翻译模型，每天最多 ${it.dailyRequestLimit} 次、${it.dailyTokenLimit} tokens。"
+        } ?: "\n\n安全说明：Key 仅通过 HTTPS 发送到服务端并加密保存，不会写入本机或日志；仅用于免费翻译模型。"
+        val actions = buildList {
+            add(
+                MochiDialogAction(
+                    label = "取消",
+                    role = MochiDialogActionRole.Cancel,
+                    onClick = {
+                        showAiKeyDialog = false
+                        aiKeyInput = ""
+                    },
+                ),
+            )
+            if (aiKey?.configured == true) {
+                add(
+                    MochiDialogAction(
+                        label = "删除 Key",
+                        role = MochiDialogActionRole.Destructive,
+                        enabled = !state.aiKeySaving,
+                        onClick = {
+                            showAiKeyDialog = false
+                            aiKeyInput = ""
+                            scope.launch {
+                                when (val result = vm.deleteAiKey()) {
+                                    is ApiResult.Success -> toast.show("已删除我的 API Key")
+                                    is ApiResult.Failure -> toast.show("删除失败：${result.message}")
+                                }
+                            }
+                        },
+                    ),
+                )
+            }
+            add(
+                MochiDialogAction(
+                    label = if (state.aiKeySaving) "验证中…" else "保存并验证",
+                    role = MochiDialogActionRole.Primary,
+                    enabled = canSave,
+                    onClick = {
+                        val candidate = aiKeyInput.trim()
+                        aiKeyInput = ""
+                        showAiKeyDialog = false
+                        scope.launch {
+                            when (val result = vm.saveAiKey(candidate)) {
+                                is ApiResult.Success -> toast.show("我的 API Key 已保存并验证")
+                                is ApiResult.Failure -> toast.show("保存失败：${result.message}")
+                            }
+                        }
+                    },
+                ),
+            )
+        }
+        MochiDialog(
+            visible = true,
+            onDismissRequest = {
+                if (!state.aiKeySaving) {
+                    showAiKeyDialog = false
+                    aiKeyInput = ""
+                }
+            },
+            title = "我的翻译 API Key",
+            message = statusLine + encryptionLine + limitLine,
+            actions = persistentListOf(*actions.toTypedArray()),
+        ) {
+            MochiTextField(
+                value = aiKeyInput,
+                onValueChange = { aiKeyInput = it },
+                placeholder = "粘贴硅基流动 API Key",
+                singleLine = true,
+                secure = true,
+                maxLength = 256,
+                enabled = !state.aiKeySaving,
+            )
+        }
     }
 
     if (showAboutDialog) {

@@ -1,6 +1,9 @@
 import type { Db } from './db.ts';
 import type { AiProvider } from './ai.ts';
-import { createAiProviders } from './ai.ts';
+import { createAiProviders } from './ai-providers.ts';
+import type { AiEnvConfig } from './ai-providers.ts';
+import { AiGuard } from './ai-guard.ts';
+import { resolveAiPolicy } from './ai-policy.ts';
 import type { GitHubClient } from './github.ts';
 import { GitHubClient as RealGitHubClient, makeQuotaPersister } from './github.ts';
 import type { EngineConfig, EngineDeps, ImageProbeOk } from './pipeline.ts';
@@ -8,7 +11,7 @@ import { DEFAULT_ENGINE_CONFIG, processTasks } from './pipeline.ts';
 import { enqueueDiscoveryTasks, getAiUsageDay, getDailyMetrics, getQuotaState, runCleanup, saveQuotaState, seedConfig } from './storage.ts';
 import { dayKeyUtc, nowMs } from '../../domain/src/time.ts';
 
-export interface EngineEnvConfig {
+export interface EngineEnvConfig extends AiEnvConfig {
   GITHUB_TOKEN?: string;
   GITHUB_API_BASE?: string;
   DEEPSEEK_API_KEY?: string;
@@ -51,7 +54,14 @@ export function buildEngineDeps(db: Db, env: EngineEnvConfig): EngineDeps {
         now,
       ),
     });
-  const providers = env.providers ?? createAiProviders({ ...env, fetchImpl, now }).primary;
+  const providers =
+    env.providers ??
+    createAiProviders({
+      ...env,
+      fetchImpl,
+      now,
+      guard: new AiGuard({ db, policy: resolveAiPolicy(env), now }),
+    }).primary;
   const config: Partial<EngineConfig> = {
     aiDailyBudgetMicros: numberOr(env.AI_DAILY_BUDGET_MICROS, DEFAULT_ENGINE_CONFIG.aiDailyBudgetMicros),
     aiDailyMaxRequests: numberOr(env.AI_DAILY_MAX_REQUESTS, DEFAULT_ENGINE_CONFIG.aiDailyMaxRequests),

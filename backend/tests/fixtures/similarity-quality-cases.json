@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "description": "Small Chinese quality set for evaluating BGE-M3 similarity and BGE Reranker before enabling semantic recommendations.",
+  "projects": [
+    { "id": "note-a", "category": "效率工具", "text": "轻量本地笔记应用：支持 Markdown 编辑、离线存储、标签整理与双向链接，适合个人知识管理。" },
+    { "id": "note-b", "category": "效率工具", "text": "开源 Markdown 笔记软件：本地优先保存笔记，支持离线编辑、标签分类、全文搜索和知识库整理。" },
+    { "id": "db-a", "category": "数据库", "text": "数据库可视化管理工具：支持 MySQL、PostgreSQL 连接管理、SQL 查询编辑器、表结构浏览与数据导入导出。" },
+    { "id": "db-b", "category": "数据库", "text": "SQL 查询分析与数据库性能监控平台，提供慢查询诊断、索引建议和执行计划可视化。" },
+    { "id": "android-a", "category": "Android", "text": "Android 开源客户端：使用 Kotlin 与 Jetpack Compose 构建，支持离线缓存、深色模式和 Material Design 界面。" },
+    { "id": "android-b", "category": "Android", "text": "跨平台移动应用开发框架，支持 Kotlin、Jetpack Compose、离线数据同步与流畅的原生界面组件。" }
+  ],
+  "queries": [
+    { "id": "note-query", "target": "note-a", "expected": ["note-b"], "unrelated": ["db-a", "db-b"] },
+    { "id": "db-query", "target": "db-a", "expected": ["db-b"], "unrelated": ["note-a", "note-b"] },
+    { "id": "android-query", "target": "android-a", "expected": ["android-b"], "unrelated": ["db-a", "db-b"] }
+  ],
+  "rerank_cases": [
+    {
+      "id": "rerank-note",
+      "query": "本地优先的 Markdown 笔记应用，支持离线编辑和标签整理",
+      "documents": [
+        { "id": "db", "text": "数据库性能监控平台，提供慢查询诊断和 SQL 执行计划分析。" },
+        { "id": "note", "text": "开源本地笔记应用，支持 Markdown 编辑、离线存储、标签整理和全文搜索。" }
+      ],
+      "expected_first": "note"
+    },
+    {
+      "id": "rerank-db",
+      "query": "数据库 SQL 查询优化与执行计划可视化工具",
+      "documents": [
+        { "id": "note", "text": "轻量笔记工具，支持 Markdown 记录和离线知识管理。" },
+        { "id": "db", "text": "SQL 查询分析平台，提供索引建议、慢查询诊断与执行计划可视化。" }
+      ],
+      "expected_first": "db"
+    },
+    {
+      "id": "rerank-android",
+      "query": "使用 Kotlin 与 Jetpack Compose 开发的 Android 开源客户端",
+      "documents": [
+        { "id": "android", "text": "Android 客户端应用，使用 Kotlin 和 Jetpack Compose 构建，支持离线缓存与深色主题。" },
+        { "id": "db", "text": "MySQL 与 PostgreSQL 数据库管理工具，支持 SQL 查询和表结构浏览。" }
+      ],
+      "expected_first": "android"
+    }
+  ]
+}

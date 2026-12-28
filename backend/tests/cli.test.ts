@@ -16,6 +16,9 @@ function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.GITHUB_TOKEN;
   delete env.DEEPSEEK_API_KEY;
+  delete env.SILICONFLOW_API_KEY;
+  delete env.AI_ENABLED;
+  delete env.AI_ALLOW_PAID_MODELS;
   delete env.CLOUDFLARE_ACCOUNT_ID;
   delete env.CLOUDFLARE_API_TOKEN;
   delete env.AI_PROVIDER;
@@ -144,7 +147,7 @@ test('CLI: review workflow, metrics, repos, backup and restore verification', as
     const report = JSON.parse(verifyOut.slice(verifyOut.indexOf('{')));
     assert.deepEqual(report.integrity, ['ok']);
     assert.equal(report.foreign_key_violations, 0);
-    assert.deepEqual(report.migrations, ['0001_init.sql', '0002_github_search_cache.sql', '0003_github_search_items.sql', '0004_readme_content.sql']);
+    assert.deepEqual(report.migrations, ['0001_init.sql', '0002_github_search_cache.sql', '0003_github_search_items.sql', '0004_readme_content.sql', '0005_ai_service.sql', '0006_user_ai_keys.sql']);
     assert.ok(report.counts.repositories >= 1);
     assert.ok(report.counts.approved_contents >= 1);
     assert.ok(report.counts.feed_pool >= 1);

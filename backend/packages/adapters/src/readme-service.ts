@@ -9,10 +9,13 @@ import { detectReadmeLanguage, parseReadmeSafe } from '../../engine-core/src/rea
 import { translateMarkdownChunks } from '../../engine-core/src/readme-translate.ts';
 import { sha256Hex } from '../../domain/src/id.ts';
 import { dayKeyUtc } from '../../domain/src/time.ts';
+import { ulid } from '../../domain/src/id.ts';
+import { acquireAiTaskLock, recordAiBlockedCall, recordAiCacheHit, releaseAiTaskLock } from './ai-guard.ts';
 
 export const README_TRANSLATION_STRATEGY_VERSION = 'readme-zh-v1';
+export const README_TRANSLATION_CACHE_VERSION = 'readme-zh-cache-v2';
 export const README_TRANSLATION_COOLDOWN_MS = 5 * 60_000;
-export const README_DEFAULT_MAX_CHARS = 3600;
+export const README_DEFAULT_MAX_CHARS = 1800;
 export const README_DEFAULT_MAX_CHUNKS = 8;
 export const README_DEFAULT_DAILY_LIMIT = 60;
 
@@ -48,6 +51,7 @@ export interface ReadmeTranslationRow {
   error_code: string | null;
   chunks_translated: number;
   chunks_total: number;
+  cache_version: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -60,13 +64,49 @@ export interface ReadmeTranslateOptions {
   maxChunks?: number;
   now: number;
   retry?: boolean;
+  cacheModelId?: string | null;
+}
+
+export interface ReadmeTranslationCacheIdentity {
+  repoId: string;
+  sourcePath: string | null;
+  branch: string | null;
+  sourceSha256: string;
+  sourceLanguage: string;
+  targetLanguage?: string;
+  modelId: string;
+  strategyVersion?: string;
+  cacheVersion?: string;
 }
 
 const inflight = new Map<string, Promise<ReadmeTranslationOutcome>>();
-const NON_RETRYABLE_ERRORS = new Set(['ai_quota', 'ai_auth', 'ai_balance', 'translation_disabled', 'readme_missing', 'readme_raw_unavailable']);
+const NON_RETRYABLE_ERRORS = new Set([
+  'ai_quota',
+  'ai_auth',
+  'ai_balance',
+  'ai_unsupported',
+  'translation_disabled',
+  'readme_missing',
+  'readme_raw_unavailable',
+]);
 
-export async function readmeTranslationCacheKey(sourceSha256: string, sourceLanguage: string, targetLanguage = 'zh'): Promise<string> {
-  return sha256Hex(`${README_TRANSLATION_STRATEGY_VERSION}|${targetLanguage}|${sourceLanguage}|${sourceSha256}`);
+export async function readmeTranslationCacheKey(identity: ReadmeTranslationCacheIdentity): Promise<string> {
+  const targetLanguage = identity.targetLanguage ?? 'zh';
+  const strategyVersion = identity.strategyVersion ?? README_TRANSLATION_STRATEGY_VERSION;
+  const cacheVersion = identity.cacheVersion ?? README_TRANSLATION_CACHE_VERSION;
+  return sha256Hex(
+    JSON.stringify({
+      cache_version: cacheVersion,
+      strategy_version: strategyVersion,
+      repo_id: identity.repoId,
+      source_path: identity.sourcePath ?? '',
+      branch: identity.branch ?? '',
+      target_language: targetLanguage,
+      source_language: identity.sourceLanguage,
+      source_sha256: identity.sourceSha256,
+      model_id: identity.modelId,
+    }),
+  );
 }
 
 function rowToOutcome(row: ReadmeTranslationRow, retryable = false): ReadmeTranslationOutcome {
@@ -91,6 +131,10 @@ function errorCodeFrom(error: unknown): { code: string; retryable: boolean } {
     if (message.includes('daily free allocation') || message.includes('neurons') || message.includes('4006')) {
       return { code: 'ai_quota', retryable: false };
     }
+    if (error.code === 'quota') return { code: 'ai_quota', retryable: false };
+    if (error.code === 'circuit_open') return { code: 'ai_circuit_open', retryable: true };
+    if (error.code === 'disabled') return { code: 'translation_disabled', retryable: false };
+    if (error.code === 'unsupported') return { code: 'ai_unsupported', retryable: false };
     const retryable = error.retryable;
     if (error.code === 'rate_limit') return { code: 'ai_rate_limit', retryable };
     if (error.code === 'timeout') return { code: 'ai_timeout', retryable };
@@ -119,11 +163,12 @@ async function saveTranslationRow(db: Db, input: Omit<ReadmeTranslationRow, 'cre
   await db
     .prepare(
       `INSERT INTO readme_translations
-        (cache_key, repo_id, source_path, source_sha256, source_language, target_language, strategy_version, status, markdown, partial, provider, model_id, error_code, chunks_translated, chunks_total, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (cache_key, repo_id, source_path, source_sha256, source_language, target_language, strategy_version, cache_version, status, markdown, partial, provider, model_id, error_code, chunks_translated, chunks_total, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(cache_key) DO UPDATE SET
          status = excluded.status, markdown = excluded.markdown, partial = excluded.partial,
          provider = excluded.provider, model_id = excluded.model_id, error_code = excluded.error_code,
+         cache_version = excluded.cache_version,
          chunks_translated = excluded.chunks_translated, chunks_total = excluded.chunks_total, updated_at = excluded.updated_at`,
     )
     .bind(
@@ -134,6 +179,7 @@ async function saveTranslationRow(db: Db, input: Omit<ReadmeTranslationRow, 'cre
       input.source_language,
       input.target_language,
       input.strategy_version,
+      input.cache_version,
       input.status,
       input.markdown,
       input.partial,
@@ -153,6 +199,7 @@ export async function getOrTranslateReadme(
   params: {
     repoId: string;
     sourcePath: string | null;
+    branch?: string | null;
     sourceMarkdown: string;
     sourceSha256: string;
     sourceLanguage: string;
@@ -161,17 +208,38 @@ export async function getOrTranslateReadme(
   options: ReadmeTranslateOptions,
 ): Promise<ReadmeTranslationOutcome> {
   const targetLanguage = params.targetLanguage ?? 'zh';
-  const cacheKey = await readmeTranslationCacheKey(params.sourceSha256, params.sourceLanguage, targetLanguage);
+  const cacheModelId = options.cacheModelId || options.translator?.modelId || 'unconfigured';
+  const cacheKey = await readmeTranslationCacheKey({
+    repoId: params.repoId,
+    sourcePath: params.sourcePath,
+    branch: params.branch ?? null,
+    sourceSha256: params.sourceSha256,
+    sourceLanguage: params.sourceLanguage,
+    targetLanguage,
+    modelId: cacheModelId,
+  });
   const now = options.now;
-
-  if (options.disabled) {
-    return { status: 'disabled', markdown: null, partial: false, provider: null, model_id: null, error_code: 'translation_disabled', retryable: false, cache_key: cacheKey, chunks_translated: 0, chunks_total: 0, strategy_version: README_TRANSLATION_STRATEGY_VERSION };
-  }
 
   const existing = await db.prepare('SELECT * FROM readme_translations WHERE cache_key = ?').bind(cacheKey).first<ReadmeTranslationRow>();
   if (existing) {
-    if (existing.status === 'ready') return rowToOutcome(existing);
+    if (existing.status === 'ready') {
+      try {
+        await recordAiCacheHit(
+          db,
+          { feature: 'readme_translate', taskType: 'readme_translation', provider: existing.provider, modelId: existing.model_id },
+          now,
+        );
+      } catch {
+        // Cache hits must still be served if observability logging is temporarily unavailable.
+      }
+      return rowToOutcome(existing);
+    }
+    if (options.disabled) {
+      return { status: 'disabled', markdown: null, partial: false, provider: null, model_id: null, error_code: 'translation_disabled', retryable: false, cache_key: cacheKey, chunks_translated: 0, chunks_total: 0, strategy_version: README_TRANSLATION_STRATEGY_VERSION };
+    }
     if (!options.retry && existing.updated_at >= now - README_TRANSLATION_COOLDOWN_MS) return rowToOutcome(existing, true);
+  } else if (options.disabled) {
+    return { status: 'disabled', markdown: null, partial: false, provider: null, model_id: null, error_code: 'translation_disabled', retryable: false, cache_key: cacheKey, chunks_translated: 0, chunks_total: 0, strategy_version: README_TRANSLATION_STRATEGY_VERSION };
   }
 
   if (!options.translator || typeof options.translator.translate !== 'function') {
@@ -181,9 +249,47 @@ export async function getOrTranslateReadme(
   const pending = inflight.get(cacheKey);
   if (pending) return pending;
 
+  const lockKey = `readme_translate:${cacheKey}`;
+  const lockOwner = `lock_${ulid(now)}`;
+  const locked = await acquireAiTaskLock(db, lockKey, lockOwner, now, 120_000);
+  if (!locked) {
+    for (let i = 0; i < 5; i++) {
+      const ready = await db.prepare('SELECT * FROM readme_translations WHERE cache_key = ?').bind(cacheKey).first<ReadmeTranslationRow>();
+      if (ready?.status === 'ready') return rowToOutcome(ready);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    try {
+      await recordAiBlockedCall(
+        db,
+        { feature: 'readme_translate', taskType: 'readme_translation', provider: options.translator.id, modelId: options.translator.modelId, errorCode: 'translation_in_progress' },
+        now,
+      );
+    } catch {
+      // ignore metrics failure
+    }
+    return { status: 'unavailable', markdown: null, partial: false, provider: options.translator.id, model_id: options.translator.modelId, error_code: 'translation_in_progress', retryable: true, cache_key: cacheKey, chunks_translated: 0, chunks_total: 0, strategy_version: README_TRANSLATION_STRATEGY_VERSION };
+  }
+
   const run = (async (): Promise<ReadmeTranslationOutcome> => {
+    try {
+      return await executeTranslation();
+    } finally {
+      await releaseAiTaskLock(db, lockKey, lockOwner);
+    }
+  })();
+
+  async function executeTranslation(): Promise<ReadmeTranslationOutcome> {
     const budgeted = await consumeTranslationBudget(db, now, options.dailyLimit ?? README_DEFAULT_DAILY_LIMIT);
     if (!budgeted) {
+      try {
+        await recordAiBlockedCall(
+          db,
+          { feature: 'readme_translate', taskType: 'readme_translation', provider: options.translator?.id ?? null, modelId: options.translator?.modelId ?? null, errorCode: 'daily_limit' },
+          now,
+        );
+      } catch {
+        // ignore metrics failure
+      }
       return { status: 'limited', markdown: null, partial: false, provider: null, model_id: null, error_code: 'daily_limit', retryable: true, cache_key: cacheKey, chunks_translated: 0, chunks_total: 0, strategy_version: README_TRANSLATION_STRATEGY_VERSION };
     }
     const translator = options.translator!;
@@ -198,7 +304,7 @@ export async function getOrTranslateReadme(
           lastModel = translated.usage.model_id || translator.modelId;
           return translated.text;
         },
-        { maxChars: options.maxChars ?? README_DEFAULT_MAX_CHARS, maxChunks: options.maxChunks ?? README_DEFAULT_MAX_CHUNKS },
+        { maxChars: options.maxChars ?? README_DEFAULT_MAX_CHARS, maxChunks: options.maxChunks ?? README_DEFAULT_MAX_CHUNKS, maxMissingTokenRetries: 1 },
       );
       const row: Omit<ReadmeTranslationRow, 'created_at' | 'updated_at'> = {
         cache_key: cacheKey,
@@ -208,6 +314,7 @@ export async function getOrTranslateReadme(
         source_language: params.sourceLanguage,
         target_language: targetLanguage,
         strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+        cache_version: README_TRANSLATION_CACHE_VERSION,
         status: 'ready',
         markdown: result.markdown,
         partial: result.partial ? 1 : 0,
@@ -229,6 +336,7 @@ export async function getOrTranslateReadme(
         source_language: params.sourceLanguage,
         target_language: targetLanguage,
         strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+        cache_version: README_TRANSLATION_CACHE_VERSION,
         status: 'failed',
         markdown: null,
         partial: 0,
@@ -241,7 +349,7 @@ export async function getOrTranslateReadme(
       await saveTranslationRow(db, row, now);
       return rowToOutcome({ ...row, created_at: now, updated_at: now }, retryable);
     }
-  })();
+  }
 
   inflight.set(cacheKey, run);
   try {

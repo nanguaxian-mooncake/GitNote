@@ -4,6 +4,9 @@ GitNote 的 Android 客户端：Kotlin + Jetpack Compose + Mochi Compose 0.8.1�
 
 > 状态日期：2026-12-28。本目录为 Phase 2 新增代码；未改动 `../research/` 与 `../backend/` 既有设计文档（仅在 `research/DEVELOPMENT_ROADMAP.md` 与 `research/README.md` 追加执行进度，并在 `../backend/` 补充 Phase 2 所需的行为上报接口与本地测试）。API 入口集中配置与迁移说明见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。2026-12-28 追加 UI/README 优化轮次：详情与首页布局修复、README Markdown 渲染/原生中文优先/AI 翻译语言切换、交互状态一致性修复。2026-12-28 0.2.0/0.2.1 轮次：新增应用内更新（检查版本、代理下载、SHA-256/签名/版本校验、FileProvider 调起系统安装器、浏览器兜底）；0.2.1 修复点击“安装更新”后弹窗被 MochiDialog 自动关闭、授权返回后未自动继续安装的问题，并完成真机端到端更新验证。
 
+
+> 2026-12-29 源码更新：新增「我的 → AI 与翻译 → 我的翻译 API Key」入口（内存输入、密码遮罩、HTTPS 提交；服务端加密保存、本地不落盘）。已通过 `./gradlew compileDebugKotlin testDebugUnitTest`；尚未构建/发布新版本 APK，线上 0.2.1 安装包暂不包含此入口。
+
 ## 1. 已验证与待验证
 
 **已验证（本机，2026-12-28；Android 15 / API 35 无窗口模拟器 `GitNotePhase2Qa`，软件渲染，本地 QA API `http://127.0.0.1:8787` + 临时种子 24 个演示项目）**

@@ -3,6 +3,8 @@ package com.gitnote.app.core.network
 import com.gitnote.app.BuildConfig
 import com.gitnote.app.core.datastore.SettingsStore
 import com.gitnote.app.core.datastore.TokenStore
+import com.gitnote.app.core.model.AiKeyPut
+import com.gitnote.app.core.model.AiKeyStatusDto
 import com.gitnote.app.core.model.ApiErrorBody
 import com.gitnote.app.core.model.AppUpdateDto
 import com.gitnote.app.core.model.AuthData
@@ -297,6 +299,17 @@ class ApiClient(
     }
 
     suspend fun deleteAccount(): ApiResult<DeletedData> = request(DeletedData.serializer(), "DELETE", "/v1/me")
+
+    suspend fun aiKeyStatus(): ApiResult<AiKeyStatusDto> =
+        request(AiKeyStatusDto.serializer(), "GET", "/v1/me/ai-key")
+
+    suspend fun putAiKey(apiKey: String): ApiResult<AiKeyStatusDto> {
+        val body = json.encodeToString(AiKeyPut(apiKey))
+        return request(AiKeyStatusDto.serializer(), "PUT", "/v1/me/ai-key", body = body)
+    }
+
+    suspend fun deleteAiKey(): ApiResult<AiKeyStatusDto> =
+        request(AiKeyStatusDto.serializer(), "DELETE", "/v1/me/ai-key")
 
     suspend fun preferences(): ApiResult<PreferencesDto> = request(PreferencesDto.serializer(), "GET", "/v1/me/preferences")
 

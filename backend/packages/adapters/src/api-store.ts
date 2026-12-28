@@ -14,6 +14,8 @@ import type { ContentRow, QualityRow, RepoInput, RepoRow } from './storage.ts';
 import { approveContent, getScoringConfig, insertProjectContent, parseJson, upsertRepository } from './storage.ts';
 import type { AiProvider } from './ai.ts';
 import type { ReadmeDocumentClient } from './readme-documents.ts';
+import type { SemanticSimilarityOptions } from './similarity-service.ts';
+import { rankSimilarRepoIds } from './similarity-service.ts';
 import {
   README_TRANSLATION_STRATEGY_VERSION,
   fallbackReadmeLanguage,
@@ -128,6 +130,9 @@ export async function authenticate(db: Db, authorization: string | null, now: nu
 export async function deleteAccount(db: Db, auth: AuthContext, now: number = nowMs()): Promise<void> {
   await db.batch([
     db.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now, auth.user.id),
+    db.prepare('DELETE FROM user_ai_keys WHERE user_id = ?').bind(auth.user.id),
+    db.prepare('DELETE FROM user_ai_usage_daily WHERE user_id = ?').bind(auth.user.id),
+    db.prepare('UPDATE ai_call_logs SET user_id = NULL WHERE user_id = ?').bind(auth.user.id),
     db.prepare('DELETE FROM users WHERE id = ?').bind(auth.user.id),
   ]);
 }
@@ -475,7 +480,35 @@ function mapContent(row: ContentRow): Record<string, unknown> {
   };
 }
 
-async function similarCards(db: Db, repoId: string, categorySlug: string, now: number): Promise<FeedCard[]> {
+async function listCardsByIds(db: Db, repoIds: string[], now: number): Promise<FeedCard[]> {
+  if (repoIds.length === 0) return [];
+  const placeholders = repoIds.map(() => '?').join(', ');
+  const rows = await db
+    .prepare(`SELECT ${CARD_SELECT}, r.language ${CARD_FROM} WHERE fp.repo_id IN (${placeholders})`)
+    .bind(...repoIds)
+    .all<CardRow & { language: string | null }>();
+  const byId = new Map(rows.results.map((row) => [row.repo_id, cardRowWithLanguage(row, now)]));
+  return repoIds.map((id) => byId.get(id)).filter((card): card is FeedCard => Boolean(card));
+}
+
+async function similarCards(
+  db: Db,
+  repoId: string,
+  categorySlug: string,
+  now: number,
+  semantic?: SemanticSimilarityOptions,
+): Promise<FeedCard[]> {
+  if (semantic?.enabled) {
+    try {
+      const ranked = await rankSimilarRepoIds(db, repoId, { ...semantic, now });
+      if (ranked && ranked.repo_ids.length > 0) {
+        const semanticCards = await listCardsByIds(db, ranked.repo_ids, now);
+        if (semanticCards.length > 0) return semanticCards;
+      }
+    } catch (error) {
+      console.warn('[similar] semantic ranking failed, falling back to rules:', error instanceof Error ? error.message : String(error));
+    }
+  }
   const primary = await listFeedCards(db, { channel: 'recommend', category: categorySlug, limit: 8, excludeRepoId: repoId }, now);
   if (primary.items.length >= 4) return primary.items;
   const fallback = await listFeedCards(db, { channel: 'recommend', limit: 12, excludeRepoId: repoId }, now);
@@ -489,7 +522,14 @@ async function similarCards(db: Db, repoId: string, categorySlug: string, now: n
   return primary.items;
 }
 
-export async function getRepoDetail(db: Db, owner: string, name: string, auth: AuthContext | null, now: number = nowMs()): Promise<Record<string, unknown>> {
+export async function getRepoDetail(
+  db: Db,
+  owner: string,
+  name: string,
+  auth: AuthContext | null,
+  now: number = nowMs(),
+  options: { semantic?: SemanticSimilarityOptions } = {},
+): Promise<Record<string, unknown>> {
   const repo = await db.prepare('SELECT * FROM repositories WHERE full_name_lower = ?').bind(`${owner}/${name}`.toLowerCase()).first<RepoRow>();
   if (!repo || repo.deleted_at) throw new ApiError('NOT_FOUND', '项目不存在或已下架', 404);
   const content = await db.prepare("SELECT * FROM project_contents WHERE repo_id = ? AND status = 'approved' ORDER BY content_version DESC LIMIT 1").bind(repo.id).first<ContentRow>();
@@ -517,7 +557,7 @@ export async function getRepoDetail(db: Db, owner: string, name: string, auth: A
     viewer.bookmark_collection_ids = collections.results.map((row) => row.collection_id);
     viewer.bookmarked = viewer.bookmark_collection_ids.length > 0;
   }
-  const similar = await similarCards(db, repo.id, content.category_slug, now);
+  const similar = await similarCards(db, repo.id, content.category_slug, now, options.semantic);
   const breakdown = score ? parseJson<Record<string, unknown>>(score.breakdown_json, {}) : {};
   const scoringConfig = await getScoringConfig(db);
   const scoreExplanations: Record<string, string> = {
@@ -591,6 +631,7 @@ export interface RepoReadmeOptions {
   retry?: boolean;
   github?: (GitHubFallbackClient & Partial<ReadmeDocumentClient>) | null;
   translator?: AiProvider | null;
+  translationModelId?: string | null;
   translateDisabled?: boolean;
   dailyLimit?: number;
   maxChars?: number;
@@ -670,12 +711,14 @@ export async function getRepoReadme(
         {
           repoId: repo.id,
           sourcePath: repo.readme_path,
+          branch: repo.default_branch || 'main',
           sourceMarkdown: originalMarkdown,
           sourceSha256: sourceSha,
           sourceLanguage,
         },
         {
           translator: options.translator,
+          cacheModelId: options.translationModelId ?? options.translator?.modelId ?? null,
           disabled: options.translateDisabled,
           dailyLimit: options.dailyLimit,
           maxChars: options.maxChars,
@@ -812,12 +855,18 @@ export async function getRepoReleases(db: Db, owner: string, name: string): Prom
   }));
 }
 
-export async function getRepoSimilar(db: Db, owner: string, name: string, now: number = nowMs()): Promise<FeedCard[]> {
+export async function getRepoSimilar(
+  db: Db,
+  owner: string,
+  name: string,
+  now: number = nowMs(),
+  options: { semantic?: SemanticSimilarityOptions } = {},
+): Promise<FeedCard[]> {
   const repo = await db.prepare('SELECT * FROM repositories WHERE full_name_lower = ?').bind(`${owner}/${name}`.toLowerCase()).first<RepoRow>();
   if (!repo || repo.deleted_at) throw new ApiError('NOT_FOUND', '项目不存在或已下架', 404);
   const content = await db.prepare("SELECT category_slug FROM project_contents WHERE repo_id = ? AND status = 'approved' ORDER BY content_version DESC LIMIT 1").bind(repo.id).first<{ category_slug: string }>();
   if (!content) throw new ApiError('NOT_FOUND', '项目内容尚未发布', 404);
-  return similarCards(db, repo.id, content.category_slug, now);
+  return similarCards(db, repo.id, content.category_slug, now, options.semantic);
 }
 
 export async function getRepoStats(db: Db, owner: string, name: string, now: number = nowMs()): Promise<Record<string, unknown>[]> {

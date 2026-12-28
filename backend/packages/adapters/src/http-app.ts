@@ -39,8 +39,17 @@ import {
 } from './api-store.ts';
 import type { AuthContext, GitHubFallbackClient } from './api-store.ts';
 import { GitHubClient } from './github.ts';
-import { createAiProviders } from './ai.ts';
 import type { AiProvider } from './ai.ts';
+import { createAiProviders } from './ai-providers.ts';
+import type { AiEnvConfig } from './ai-providers.ts';
+import { AiGuard, getAiObservability } from './ai-guard.ts';
+import type { AiPolicyConfig } from './ai-policy.ts';
+import { SILICONFLOW_TRANSLATE_MODEL, resolveAiPolicy } from './ai-policy.ts';
+import { SiliconFlowProvider } from './siliconflow.ts';
+import type { SemanticSimilarityOptions } from './similarity-service.ts';
+import { backfillRepoEmbeddings } from './similarity-service.ts';
+import { createUserKeyTranslator, deleteUserApiKey, encryptionSecretReady, getUserAiKeyStatus, saveUserApiKey } from './user-ai-keys.ts';
+import { dayKeyUtc } from '../../domain/src/time.ts';
 import { publicAndroidUpdate, resolveAndroidUpdate } from './app-update.ts';
 import type { AppUpdateSource, ResolvedAndroidUpdate } from './app-update.ts';
 import {
@@ -66,23 +75,13 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_LIMIT = 50;
 const GITHUB_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 
-export interface ApiEnv {
+export interface ApiEnv extends AiEnvConfig {
   APP_ENV?: string;
   ENGINE_SECRET?: string;
   GITHUB_TOKEN?: string;
   GITHUB_SEARCH_FALLBACK?: string;
   GITHUB_SEARCH_CACHE_TTL_SECONDS?: string | number;
   GITHUB_SEARCH_TIMEOUT_MS?: string | number;
-  AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<unknown> };
-  WORKERS_AI_MODEL?: string;
-  DEEPSEEK_API_KEY?: string;
-  DEEPSEEK_MODEL?: string;
-  DEEPSEEK_BASE_URL?: string;
-  AI_PROVIDER?: string;
-  README_TRANSLATE_ENABLED?: string | boolean;
-  README_TRANSLATE_DAILY_LIMIT?: string | number;
-  README_TRANSLATE_MAX_CHARS?: string | number;
-  README_TRANSLATE_CHUNKS?: string | number;
   translator?: AiProvider | null;
   dailyLimit?: number;
   maxChars?: number;
@@ -90,9 +89,8 @@ export interface ApiEnv {
   appUpdate?: AppUpdateSource;
   APP_UPDATE_REPO?: string;
   APP_UPDATE_CACHE_SECONDS?: string | number;
-  fetchImpl?: typeof fetch;
+  AI_KEY_ENCRYPTION_SECRET?: string;
   github?: GitHubFallbackClient;
-  now?: () => number;
 }
 
 export interface ApiHandlerOptions {
@@ -130,24 +128,44 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
   const githubFallback: GitHubFallbackClient | null = fallbackDisabled
     ? null
     : env.github ?? (env.GITHUB_TOKEN ? new GitHubClient({ token: env.GITHUB_TOKEN, timeoutMs: fallbackTimeoutMs }) : null);
-  const translateDisabled = env.README_TRANSLATE_ENABLED === false || env.README_TRANSLATE_ENABLED === '0' || env.README_TRANSLATE_ENABLED === 'false';
+  const aiPolicy: AiPolicyConfig = resolveAiPolicy(env);
+  const aiGuard = new AiGuard({ db, policy: aiPolicy, now: nowFn });
+  const aiProviders = createAiProviders({
+    ...env,
+    fetchImpl: env.fetchImpl,
+    now: nowFn,
+    guard: aiGuard,
+  });
+  const translateDisabled = !aiPolicy.masterEnabled || !aiPolicy.features.readme_translate;
   const translationTranslator: AiProvider | null =
-    env.translator !== undefined
-      ? env.translator
-      : translateDisabled
-        ? null
-        : createAiProviders({
-            AI: env.AI,
-            WORKERS_AI_MODEL: env.WORKERS_AI_MODEL,
-            DEEPSEEK_API_KEY: env.DEEPSEEK_API_KEY,
-            DEEPSEEK_MODEL: env.DEEPSEEK_MODEL,
-            DEEPSEEK_BASE_URL: env.DEEPSEEK_BASE_URL,
-            AI_PROVIDER: env.AI_PROVIDER,
-            fetchImpl: env.fetchImpl,
-            now: nowFn,
-          }).translators[0] ?? null;
+    env.translator !== undefined ? env.translator : translateDisabled ? null : aiProviders.translators[0] ?? null;
+  const translationModelId: string | null = (() => {
+    if (env.translator !== undefined) return env.translator?.modelId ?? null;
+    const active = aiProviders.translators[0];
+    if (active) return active.modelId;
+    const mode = (env.AI_PROVIDER ?? 'auto').trim().toLowerCase();
+    if (mode === 'auto' || mode === 'siliconflow' || mode === 'silicon_flow') {
+      if (env.SILICONFLOW_API_KEY || (!env.AI && !(env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_API_TOKEN))) {
+        return env.SILICONFLOW_TRANSLATE_MODEL || SILICONFLOW_TRANSLATE_MODEL;
+      }
+      return env.WORKERS_AI_MODEL || '@cf/qwen/qwen3.8-27b';
+    }
+    if (mode === 'workers_ai' || mode === 'workers-ai') return env.WORKERS_AI_MODEL || '@cf/qwen/qwen3.8-27b';
+    if (mode === 'deepseek') return env.DEEPSEEK_MODEL || 'deepseek-flash';
+    return null;
+  })();
+  const semanticOptions: SemanticSimilarityOptions = {
+    enabled: aiPolicy.masterEnabled && aiPolicy.similarityEnabled,
+    embedder: aiProviders.embedders[0] ?? null,
+    reranker: aiProviders.rerankers[0] ?? null,
+    allowPaidModels: aiPolicy.allowPaidModels,
+    rerankEnabled: aiPolicy.features.rerank && aiPolicy.similarityEnabled,
+    candidateLimit: 300,
+    limit: 8,
+    rerankLimit: 16,
+  };
   const readmeDailyLimit = Number(env.dailyLimit ?? env.README_TRANSLATE_DAILY_LIMIT ?? 60);
-  const readmeMaxChars = Number(env.maxChars ?? env.README_TRANSLATE_MAX_CHARS ?? 3600);
+  const readmeMaxChars = Number(env.maxChars ?? env.README_TRANSLATE_MAX_CHARS ?? 1800);
   const readmeMaxChunks = Number(env.maxChunks ?? env.README_TRANSLATE_CHUNKS ?? 8);
   const appUpdateTtlRaw = Number(env.APP_UPDATE_CACHE_SECONDS ?? 300);
   const appUpdateTtlMs = Number.isFinite(appUpdateTtlRaw) && appUpdateTtlRaw > 0
@@ -556,12 +574,12 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
             const auth = await optionalAuth(request, now);
             let detail: Record<string, unknown>;
             try {
-              detail = await getRepoDetail(db, owner, repo, auth, now);
+              detail = await getRepoDetail(db, owner, repo, auth, now, { semantic: semanticOptions });
             } catch (error) {
               if (error instanceof ApiError && error.code === 'NOT_FOUND' && githubFallback) {
                 const imported = await importFallbackRepo(db, githubFallback, owner, repo, now);
                 if (!imported) throw error;
-                detail = await getRepoDetail(db, owner, repo, auth, now);
+                detail = await getRepoDetail(db, owner, repo, auth, now, { semantic: semanticOptions });
               } else {
                 throw error;
               }
@@ -574,14 +592,33 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
             if (sub === 'readme') {
               const lang = url.searchParams.get('lang');
               const retry = url.searchParams.get('retry') === '1' || url.searchParams.get('retry') === 'true';
+              const auth = await optionalAuth(request, now);
+              let requestTranslator: AiProvider | null = translationTranslator;
+              let requestTranslationModelId: string | null = translationModelId;
+              if (auth && !translateDisabled && lang && lang.trim().toLowerCase().startsWith('zh')) {
+                const userTranslator = await createUserKeyTranslator(db, auth.user.id, {
+                  encryptionSecret: env.AI_KEY_ENCRYPTION_SECRET,
+                  policy: aiPolicy,
+                  fetchImpl: env.fetchImpl,
+                  now: nowFn,
+                  timeoutMs: aiPolicy.timeoutMs,
+                  maxRetries: aiPolicy.maxRetries,
+                  baseUrl: env.SILICONFLOW_BASE_URL,
+                });
+                if (userTranslator) {
+                  requestTranslator = userTranslator;
+                  requestTranslationModelId = userTranslator.modelId;
+                }
+              }
               const data = await getRepoReadme(db, owner, repo, now, {
                 lang,
                 retry,
                 github: githubFallback,
-                translator: translationTranslator,
+                translator: requestTranslator,
+                translationModelId: requestTranslationModelId,
                 translateDisabled,
                 dailyLimit: Number.isFinite(readmeDailyLimit) ? readmeDailyLimit : 60,
-                maxChars: Number.isFinite(readmeMaxChars) ? readmeMaxChars : 3600,
+                maxChars: Number.isFinite(readmeMaxChars) ? readmeMaxChars : 1800,
                 maxChunks: Number.isFinite(readmeMaxChunks) ? readmeMaxChunks : 8,
               });
               const display = (data.display ?? {}) as { source?: string };
@@ -594,7 +631,7 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
               return cachedJson(request, { items: list }, {}, requestId, 'public, max-age=300', true);
             }
             if (sub === 'similar') {
-              const items = await getRepoSimilar(db, owner, repo, now);
+              const items = await getRepoSimilar(db, owner, repo, now, { semantic: semanticOptions });
               return cachedJson(request, { items }, {}, requestId, 'public, max-age=300', true);
             }
             if (sub === 'stats') {
@@ -621,6 +658,33 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
         const auth = await requireAuth(request, now);
         await deleteAccount(db, auth, now);
         return jsonResponse({ deleted: true }, {}, requestId, { cacheControl: 'no-store' });
+      }
+      if (path === '/v1/me/ai-key' && method === 'GET') {
+        const auth = await requireAuth(request, now);
+        const status = await getUserAiKeyStatus(db, auth.user.id, { encryptionSecret: env.AI_KEY_ENCRYPTION_SECRET, policy: aiPolicy });
+        return jsonResponse(status, {}, requestId, { cacheControl: 'private, no-store' });
+      }
+      if (path === '/v1/me/ai-key' && method === 'PUT') {
+        const auth = await requireAuth(request, now);
+        const body = await readJsonBody(request);
+        const allowed = new Set(['api_key']);
+        for (const key of Object.keys(body)) if (!allowed.has(key)) throw new ApiError('INVALID_REQUEST', '不支持的字段: ' + key, 400);
+        if (typeof body.api_key !== 'string') throw new ApiError('INVALID_REQUEST', 'api_key 必须为字符串', 400);
+        const saved = await saveUserApiKey(db, auth.user.id, body.api_key, {
+          encryptionSecret: env.AI_KEY_ENCRYPTION_SECRET,
+          policy: aiPolicy,
+          fetchImpl: env.fetchImpl,
+          now: nowFn,
+          timeoutMs: aiPolicy.timeoutMs,
+          baseUrl: env.SILICONFLOW_BASE_URL,
+        });
+        if (!saved.ok) throw new ApiError(saved.code, saved.message, saved.httpStatus);
+        return jsonResponse(saved.status, {}, requestId, { cacheControl: 'private, no-store' });
+      }
+      if (path === '/v1/me/ai-key' && method === 'DELETE') {
+        const auth = await requireAuth(request, now);
+        const status = await deleteUserApiKey(db, auth.user.id, { encryptionSecret: env.AI_KEY_ENCRYPTION_SECRET, policy: aiPolicy });
+        return jsonResponse(status, {}, requestId, { cacheControl: 'private, no-store' });
       }
       if (path === '/v1/me/preferences' && method === 'GET') {
         const auth = await requireAuth(request, now);
@@ -815,6 +879,106 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
           }
           const rows = await db.prepare('SELECT id, full_name, stars, lifecycle, deleted_at, updated_at FROM repositories ORDER BY updated_at DESC LIMIT 50').all();
           return jsonResponse({ items: rows.results }, {}, requestId, { cacheControl: 'no-store' });
+        }
+        if ((path === '/internal/ai/status' || path === '/internal/ai/metrics') && method === 'GET') {
+          const day = url.searchParams.get('day') ?? dayKeyUtc(now);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ApiError('INVALID_REQUEST', 'day 格式应为 YYYY-MM-DD', 400);
+          const userKeyCount = await db
+            .prepare("SELECT COUNT(*) AS n FROM user_ai_keys WHERE status = 'active'")
+            .first<{ n: number }>();
+          const observability = await getAiObservability(
+            db,
+            day,
+            aiPolicy,
+            {
+              siliconflow_api_key_configured: Boolean(env.SILICONFLOW_API_KEY),
+              translator_configured: Boolean(translationTranslator),
+              user_key_encryption_ready: encryptionSecretReady(env.AI_KEY_ENCRYPTION_SECRET),
+              active_user_ai_keys: Number(userKeyCount?.n ?? 0),
+              providers: {
+                translators: aiProviders.translators.map((provider) => ({ id: provider.id, model_id: provider.modelId })),
+                embedders: aiProviders.embedders.map((provider) => ({ id: provider.id, model_id: provider.modelId })),
+                rerankers: aiProviders.rerankers.map((provider) => ({ id: provider.id, model_id: provider.modelId })),
+                primary: aiProviders.primary.map((provider) => ({ id: provider.id, model_id: provider.modelId })),
+                diagnostics: aiProviders.diagnostics,
+              },
+              similarity: {
+                enabled: semanticOptions.enabled,
+                rerank_enabled: semanticOptions.rerankEnabled,
+                embedder_configured: Boolean(semanticOptions.embedder),
+                reranker_configured: Boolean(semanticOptions.reranker),
+              },
+            },
+            now,
+          );
+          return jsonResponse(observability, {}, requestId, { cacheControl: 'no-store' });
+        }
+        if (path === '/internal/ai/probe' && method === 'POST') {
+          if (!env.SILICONFLOW_API_KEY) {
+            return jsonResponse({ ok: false, configured: false, error_code: 'config', message: 'SILICONFLOW_API_KEY 未配置' }, {}, requestId, { status: 503, cacheControl: 'no-store' });
+          }
+          const modelId = env.SILICONFLOW_TRANSLATE_MODEL || SILICONFLOW_TRANSLATE_MODEL;
+          try {
+            const provider = new SiliconFlowProvider({
+              apiKey: env.SILICONFLOW_API_KEY,
+              modelId,
+              baseUrl: env.SILICONFLOW_BASE_URL,
+              fetchImpl: env.fetchImpl,
+              now: nowFn,
+              timeoutMs: aiPolicy.timeoutMs,
+              maxRetries: 0,
+            });
+            const result = await provider.probe();
+            return jsonResponse({ ok: result.ok, configured: true, status: result.status, latency_ms: result.latency_ms, error_code: result.error_code ?? null, model_id: modelId }, {}, requestId, { cacheControl: 'no-store' });
+          } catch (error) {
+            return jsonResponse({ ok: false, configured: true, status: 0, error_code: error instanceof Error ? 'config' : 'upstream', message: '模型配置不可用' }, {}, requestId, { cacheControl: 'no-store' });
+          }
+        }
+        if (path === '/internal/ai/embed' && method === 'POST') {
+          const body = await readJsonBody(request);
+          const embedder = aiProviders.embedders[0];
+          if (!embedder || typeof embedder.embed !== 'function') {
+            throw new ApiError('INVALID_REQUEST', 'embedding 功能未启用或未配置服务端 SILICONFLOW_API_KEY', 400);
+          }
+          const input = body.input;
+          if (typeof input !== 'string' && !(Array.isArray(input) && input.every((item) => typeof item === 'string'))) {
+            throw new ApiError('INVALID_REQUEST', 'input 必须为字符串或字符串数组', 400);
+          }
+          const result = await embedder.embed({ input: input as string | string[] });
+          return jsonResponse(
+            { model_id: result.modelId, dimensions: result.embeddings[0]?.length ?? 0, embeddings: result.embeddings, usage: result.usage },
+            {},
+            requestId,
+            { cacheControl: 'no-store' },
+          );
+        }
+        if (path === '/internal/ai/rerank' && method === 'POST') {
+          const body = await readJsonBody(request);
+          const reranker = aiProviders.rerankers[0];
+          if (!reranker || typeof reranker.rerank !== 'function') {
+            throw new ApiError('INVALID_REQUEST', 'rerank 功能未启用或未配置服务端 SILICONFLOW_API_KEY', 400);
+          }
+          if (typeof body.query !== 'string' || !Array.isArray(body.documents) || !body.documents.every((item) => typeof item === 'string')) {
+            throw new ApiError('INVALID_REQUEST', 'query 必须为字符串，documents 必须为字符串数组', 400);
+          }
+          const topN = typeof body.top_n === 'number' && Number.isFinite(body.top_n) ? body.top_n : undefined;
+          const result = await reranker.rerank({
+            query: body.query,
+            documents: body.documents as string[],
+            topN,
+            returnDocuments: body.return_documents !== false,
+          });
+          return jsonResponse({ model_id: result.modelId, results: result.results, usage: result.usage }, {}, requestId, { cacheControl: 'no-store' });
+        }
+        if (path === '/internal/ai/embeddings/backfill' && method === 'POST') {
+          const body = await readJsonBody(request);
+          const embedder = aiProviders.embedders[0];
+          if (!embedder || typeof embedder.embed !== 'function') {
+            throw new ApiError('INVALID_REQUEST', 'embedding 功能未启用或未配置服务端 SILICONFLOW_API_KEY', 400);
+          }
+          const limit = Math.max(1, Math.min(Math.trunc(Number(body.limit ?? 10) || 10), 50));
+          const result = await backfillRepoEmbeddings(db, embedder, { now, limit, maxInputChars: aiPolicy.maxInputChars });
+          return jsonResponse(result, {}, requestId, { cacheControl: 'no-store' });
         }
       }
 
