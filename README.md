@@ -2,7 +2,7 @@
 
 GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用：用更轻松的方式浏览值得关注的开源项目、理解项目能做什么、收藏并持续追踪更新。
 
-当前版本 **0.2.0** · Android 6.0+（minSdk 23）· Kotlin + Jetpack Compose
+当前版本 **0.2.1** · Android 6.0+（minSdk 23）· Kotlin + Jetpack Compose
 
 [下载 APK](https://github.com/wzhdgithub/GitNote/releases/latest) · [许可证 Apache-2.0](LICENSE) · [架构文档](docs/architecture/API-ENTRY-ARCHITECTURE.md)
 
@@ -66,7 +66,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 - **自动检查更新**：进入首页后按 6 小时间隔自动检查，也可在「我的 → 检查更新」手动检查；显示当前版本、最新版本、更新说明与安装包大小。
 - **下载与安全校验**：通过 GitNote 后端中转下载 GitHub Release 的 APK（失败时回退 GitHub 直链），显示进度并支持取消；下载后校验 SHA-256、应用包名、版本号与签名证书，必须与当前应用一致才允许安装。
-- **系统安装**：校验通过后通过 FileProvider 调起 Android 系统安装器（需允许 GitNote 安装未知应用）；也提供浏览器下载兜底。不静默安装、不动态下发或执行代码，升级保留本地数据。
+- **系统安装**：校验通过后通过 FileProvider 调起 Android 系统安装器；首次安装若未授权，会引导开启「安装未知应用」，授权返回后自动继续调起系统安装器；也提供浏览器下载兜底。不静默安装、不动态下发或执行代码，升级保留本地数据。
 
 ### 隐私与个性化
 
@@ -80,14 +80,14 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/wzhdgithub/GitNote/releases/latest) 下载最新 `app-release.apk`（当前为 `0.2.0`，`versionCode=2`）。
+1. 打开 [Releases](https://github.com/wzhdgithub/GitNote/releases/latest) 下载最新 `app-release.apk`（当前为 `0.2.1`，`versionCode=3`）。
 2. 允许浏览器/文件管理器安装未知来源应用后安装。
 3. 应用会把项目数据同步到 GitNote 后端服务；当前公共 API 入口为 `https://gitnote.pwapi.cn`。
-4. **从 0.1.0 升级到 0.2.0 需手动安装一次**；0.2.0 起可在应用内「我的 → 检查更新」下载并安装后续版本（需在系统中允许 GitNote 安装未知应用）。
+4. **从 0.1.0 升级需手动安装一次 0.2.x**；安装 0.2.0 及之后版本后，可在应用内「我的 → 检查更新」下载并安装后续版本（需在系统中允许 GitNote 安装未知应用）。
 
 - 当前 APK 使用内部发布证书签名（SHA-256：`5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）。后续正式版本保持同一签名，才能覆盖升级并保留本地数据。
-- 0.2.0 APK SHA-256：`488d96f51c87b5c00372227d1ea0e9873c771521f44cbf43b84793e064da7171`（约 12MB；完整校验值见 Release 附件）。
-- 如从早期内部测试包（`0.2.0-phase2`，版本号 2000）升级，需要先卸载旧测试包；普通用户直接安装 `0.2.0` 即可。
+- 0.2.1 APK SHA-256：`6f00478c0c95644c37ae31f4022fd75bb05e4e655e55597ecbc27a1b24589df0`（12,317,645 字节；完整校验值见 Release 附件）。
+- 如从早期内部测试包（`0.2.0-phase2`，版本号 2000）升级，需要先卸载旧测试包；普通用户直接安装 `0.2.1` 即可。
 
 ---
 
@@ -110,7 +110,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ## 当前版本说明与已知限制
 
-当前为 **0.2.0 版本**，核心浏览、搜索、详情、收藏、关注、README 中文展示与应用内更新流程已可用，但仍有以下限制：
+当前为 **0.2.1 版本**，核心浏览、搜索、详情、收藏、关注、README 中文展示与应用内更新流程已可用，但仍有以下限制：
 
 - 公共 API 使用免费社区子域 `gitnote.pwapi.cn`（CNAME 到 Cloudflare Pages），无 SLA、可能调整或回收，也不提供备案；`gitnote-api-edge.pages.dev` 作为技术回退入口保留。
 - 中国大陆部分蜂窝网络到 Cloudflare 的 IPv6 路径存在 TLS 重置，应用会回退 IPv4，可能增加请求耗时；`pwdns` 解析修改后如遇旧缓存，需要刷新 DNS 或重连网络。
