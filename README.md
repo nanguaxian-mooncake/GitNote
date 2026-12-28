@@ -2,7 +2,7 @@
 
 GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用：用更轻松的方式浏览值得关注的开源项目、理解项目能做什么、收藏并持续追踪更新。
 
-当前版本 **0.2.1** · Android 6.0+（minSdk 23）· Kotlin + Jetpack Compose
+当前版本 **0.2.2** · Android 6.0+（minSdk 23）· Kotlin + Jetpack Compose
 
 [下载 APK](https://github.com/wzhdgithub/GitNote/releases/latest) · [许可证 Apache-2.0](LICENSE) · [架构文档](docs/architecture/API-ENTRY-ARCHITECTURE.md)
 
@@ -80,14 +80,14 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/wzhdgithub/GitNote/releases/latest) 下载最新 `app-release.apk`（当前为 `0.2.1`，`versionCode=3`）。
+1. 打开 [Releases](https://github.com/wzhdgithub/GitNote/releases/latest) 下载最新 `app-release.apk`（当前为 `0.2.2`，`versionCode=4`）。
 2. 允许浏览器/文件管理器安装未知来源应用后安装。
 3. 应用会把项目数据同步到 GitNote 后端服务；当前公共 API 入口为 `https://gitnote.pwapi.cn`。
 4. **从 0.1.0 升级需手动安装一次 0.2.x**；安装 0.2.0 及之后版本后，可在应用内「我的 → 检查更新」下载并安装后续版本（需在系统中允许 GitNote 安装未知应用）。
 
 - 当前 APK 使用内部发布证书签名（SHA-256：`5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）。后续正式版本保持同一签名，才能覆盖升级并保留本地数据。
-- 0.2.1 APK SHA-256：`6f00478c0c95644c37ae31f4022fd75bb05e4e655e55597ecbc27a1b24589df0`（12,317,645 字节；完整校验值见 Release 附件）。
-- 如从早期内部测试包（`0.2.0-phase2`，版本号 2000）升级，需要先卸载旧测试包；普通用户直接安装 `0.2.1` 即可。
+- 0.2.2 APK SHA-256：`65b89dd2518ff67f4edf26bed5196465588da0878d978c439913a8cdb8d8ba81`（12,334,027 字节；完整校验值见 Release 附件）。上一版本 0.2.1（`6f00478c...`，12,317,645 字节）保留在 GitHub Release `v0.2.1`。
+- 如从早期内部测试包（`0.2.0-phase2`，版本号 2000）升级，需要先卸载旧测试包；普通用户直接安装 `0.2.2` 即可；0.2.1 / 0.2.0 用户可在应用内「我的 → 检查更新」升级到 0.2.2。
 
 ---
 
@@ -110,7 +110,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ## 当前版本说明与已知限制
 
-当前为 **0.2.1 版本**，核心浏览、搜索、详情、收藏、关注、README 中文展示与应用内更新流程已可用，但仍有以下限制：
+当前为 **0.2.2 版本**，新增「我的 → AI 与翻译 → 我的翻译 API Key」入口与硅基流动免费模型 README 翻译；核心浏览、搜索、详情、收藏、关注与应用内更新流程已可用，但仍有以下限制：
 
 - 公共 API 使用免费社区子域 `gitnote.pwapi.cn`（CNAME 到 Cloudflare Pages），无 SLA、可能调整或回收，也不提供备案；`gitnote-api-edge.pages.dev` 作为技术回退入口保留。
 - 中国大陆部分蜂窝网络到 Cloudflare 的 IPv6 路径存在 TLS 重置，应用会回退 IPv4，可能增加请求耗时；`pwdns` 解析修改后如遇旧缓存，需要刷新 DNS 或重连网络。

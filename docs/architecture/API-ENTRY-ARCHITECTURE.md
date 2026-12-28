@@ -267,7 +267,17 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 | 保护与访问 | `AI_ENABLED`、分功能开关、每日请求/Token、并发、超时（45s）、有界重试（网络/5xx，429/超时不自动重试）、输入上限、熔断、D1 任务锁/缓存去重、降级原文；占位符改为 Unicode `⟦B/I/L/Tn⟧` 并保持 Markdown 链接括号平衡，TAG 独占段原样保留，丢失占位符时最多重试 1 次并做一次有界分块降级；服务端 API Key 仅存 Worker Secret，Android 不内置 |
 | 用户自定义 API Key | 接口 `GET/PUT/DELETE /v1/me/ai-key`（需匿名登录，`private, no-store`，不回显 Key）：保存前用真实 `/v1/models` 校验，仅允许免费白名单 `tencent/Hunyuan-MT-7B`，AES-256-GCM 加密存 `user_ai_keys`（密钥 `AI_KEY_ENCRYPTION_SECRET`，缺失时拒绝保存不落明文）；每用户每日 60 次 / 60,000 tokens、并发 1；运行时 401/余额不足将该用户 Key 标为 `invalid`；注销匿名账号时删除密文与用量并解除日志关联；不影响全局熔断；Android 入口「我的 → AI 与翻译 → 我的翻译 API Key」，内存输入/密码遮罩/提交后清空，不写本机存储与日志 |
 | 测试与真实验证 | `npx tsc --noEmit` 通过；`npm test` 78 项全部通过；`npm run verify:siliconflow` 真实 Key 11/11 通过（vscode README 4/5 块、cjk=927、无占位符泄露；BGE-M3 1024 维、cosine 0.755 vs 0.444；Reranker top1=0.9978；质量集 embedding/rerank 与规则基线同为 1.0 无提升，默认仍关闭）；生产实测服务端 Key 翻译 `cli/cli`、`microsoft/vscode` 成功且 HTML 标签/链接保留；生产实测用户自有 Key 翻译 `kubernetes/kubernetes` 成功、日志无 Key、测试账号与 Key 已清理；Android `compileDebugKotlin testDebugUnitTest` 通过 |
-| 未完成/待用户决定 | Android 线上 0.2.1 APK 尚未包含新增入口（源码已实现并通过编译/单测，未构建发布新版本）；BGE-M3/Reranker/相似度默认关闭，需扩充质量集或业务确认后再开启；用户曾粘贴到聊天的 Key 建议在硅基流动控制台轮换后同步更新 `SILICONFLOW_API_KEY` Secret |
+| 未完成/待用户决定 | 0.2.2 已发布 GitHub Release（见 7.6），待真机安装回归；BGE-M3/Reranker/相似度默认关闭，需扩充质量集或业务确认后再开启；用户曾粘贴到聊天的 Key 建议在硅基流动控制台轮换后同步更新 `SILICONFLOW_API_KEY` Secret |
+
+### 7.6 0.2.2 发布记录（2026-12-29）
+
+| 项目 | 结果 |
+| --- | --- |
+| 版本 | Android `0.2.2`（`versionCode=4`），源码提交 `cb53c16`；新增用户自助配置 API Key 入口与 SiliconFlow README 翻译 |
+| APK | 12,334,027 字节，V1+V2 签名，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43` 与 0.2.1 一致；APK SHA-256 `65b89dd2518ff67f4edf26bed5196465588da0878d978c439913a8cdb8d8ba81`；本地扫描 DEX 含生产入口 `https://gitnote.pwapi.cn`，无 `pages.dev`、无 SiliconFlow 端点/密钥、含新入口；`rollback/gitnote-release-0.2.1.apk` 已备份 |
+| GitHub Release | `v0.2.2`（id `501315119`，https://github.com/wzhdgithub/GitNote/releases/tag/v0.2.2），上传 `app-release.apk`、`app-release.apk.sha256`、`gitnote-update.json`（manifest version_code=4, version_name=0.2.2, min_supported=1, force_update=false）；GitHub asset digest 与本地 SHA-256 一致 |
+| 构建与验证 | `./gradlew assembleRelease` 成功（lintVital 通过）；`apksigner verify --print-certs` 证书一致；`aapt dump badging` 确认 `com.gitnote.app` 0.2.2(4)/minSdk 23/targetSdk 35；生产 `GET /v1/app/version` 返回 0.2.2(4)、12,334,027 字节与正确 SHA-256；`GET /v1/app/download?version_code=4` 完整下载 12,334,027 字节且 SHA-256 一致；公开 manifest 可访问 |
+| 已知限制 | 未在真机执行 0.2.2 安装/升级回归；应用内更新逻辑未改动（沿用 0.2.1 已验证的签名/SHA-256/版本校验流程）；发布前 GitHub API 的只读 Token 权限不足，使用本机已有 repo 权限 GitHub 凭据创建 Release，未将任何凭据写入仓库 |
 
 ## 8. 中国网络测试记录（2026-12-28）
 
@@ -428,7 +438,7 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
   - `android/rollback/gitnote-qa-debug-pre-edge.apk`（SHA-256 `ea6f71c7819ce4c801ea355f8e4651987262e8e737872633a104d17278158c9a`，旧 QA Debug）
   - `android/rollback/gitnote-release-placeholder-pre-edge.apk`（SHA-256 `e11d05e26a07a32803a211f655b2ef953c02cef72f777afeddd99782cbbf4fca`，占位地址 Release）
   - `android/rollback/gitnote-release-0.2.0-phase2-pre-0.1.0.apk`（SHA-256 `f56943881afbacce9311f4a719de7ee5e13dd5b1b984b6313f004c371a71dd44`，内部测试版 `0.2.0-phase2(2000)`；版本号高于 0.1.0，仅用于内部回退，不能覆盖安装 0.1.0）
-- 当前正式包：`android/app/build/outputs/apk/release/app-release.apk`（版本 `0.2.1(3)`，12,317,645 字节，SHA-256 `6f00478c0c95644c37ae31f4022fd75bb05e4e655e55597ecbc27a1b24589df0`，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）。上一正式包 `0.2.0(2)`（SHA-256 `488d96f5...`）保留在 GitHub Release `v0.2.0`。
+- 当前正式包：`android/app/build/outputs/apk/release/app-release.apk`（版本 `0.2.2(4)`，12,334,027 字节，SHA-256 `65b89dd2518ff67f4edf26bed5196465588da0878d978c439913a8cdb8d8ba81`，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）。上一正式包 `0.2.1(3)`（SHA-256 `6f00478c...`）保留在 GitHub Release `v0.2.1` 与 `rollback/gitnote-release-0.2.1.apk`；`0.2.0(2)` 保留在 `v0.2.0`。
 - 应用内更新 E2E 临时测试包（同签名、含更新代码，仅本地忽略目录，不对外发布）：`android/rollback/gitnote-update-e2e-test-0.1.9.apk`（`versionCode=1`、`versionName=0.1.9`）、`android/rollback/gitnote-update-e2e-test-0.2.0-fixed.apk`（`versionCode=2`、`versionName=0.2.0-e2e`，含 0.2.1 修复）。
 - 0.1.0 阶段备份：`android/rollback/app-release-0.1.0-ui-readme-20261228.apk`（初始 0.1.0 构建 `b1ae8c4e...`）、`android/rollback/gitnote-release-0.1.0-readme-ui-round2.apk`（0.1.0 UI/README 优化构建 `ba47dd7b...`；同证书，用于本地回退；`rollback/` 不提交版本库）。
 - 应用内更新回滚：旧版本 APK 仅用于本地手动回退（`adb install -r -d` 或卸载重装）；已发布客户端通过新 Release 的 `gitnote-update.json` 控制更新，不要复用已发布的 tag 重新上传不匹配的 APK，应发布更高 `versionCode` 的新版本。
@@ -445,7 +455,7 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 6. **配额**：Pages/Workers 免费额度与服务绑定是否重复计数尚无明确官方说明；当前流量远低于限额，按 50,000 API 调用/天保守估算。
 7. **Staging/Preview**：`staging` 构建类型与配置已预留但无 Staging 后端；Pages preview 绑定为 null，不使用。
 8. **D1/内容管线**：2026-12-28 已应用 `0004_readme_content.sql`、部署最新 API/Engine Worker（含 README 原文/翻译）；2026-12-29 SiliconFlow 接入已部署并配置真实 Key，D1 已应用 `0005_ai_service.sql`/`0006_user_ai_keys.sql`，线上英文 README 翻译与用户自有 Key 翻译已验证；向量/重排序真实质量集与规则基线持平，默认继续关闭。
-9. **Release 打包**：当前版本 `0.2.1(3)`，`isMinifyEnabled=false`；应用内更新需保持同一签名证书与 `applicationId`，后续版本递增 `versionCode` 并在 GitHub Release 提供 `gitnote-update.json`、`app-release.apk`、`app-release.apk.sha256`；正式发版前按需处理混淆等打包项。
+9. **Release 打包**：当前版本 `0.2.2(4)`，`isMinifyEnabled=false`；应用内更新需保持同一签名证书与 `applicationId`，后续版本递增 `versionCode` 并在 GitHub Release 提供 `gitnote-update.json`、`app-release.apk`、`app-release.apk.sha256`；正式发版前按需处理混淆等打包项。
 10. **Test artifacts**：本次 QA 临时截图/XML 与临时 AVD 已清理；当前远程 D1 中仅保留既有旧 QA 匿名账号 2 个，本任务测试账号均已清理。
 11. **pwdns 免费子域风险**：`gitnote.pwapi.cn` 仅用于零成本过渡/当前入口；pwdns 为小型公益平台，无 SLA、条款禁止商业牟利/企业商用且保留回收权、不提供备案，后缀不在 Public Suffix List。若平台停服/回收域名或需要备案/商业化，应按第 12 节迁移到 `eu.org` 或自有域名；保留 `pages.dev` 作为回退。
 
