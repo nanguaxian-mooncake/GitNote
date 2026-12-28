@@ -1,0 +1,26 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "gitnote-engine",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "ai": {
+    "binding": "AI"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "gitnote-db",
+      "database_id": "46f0ef78-0c7f-4cd0-a774-23ca2c4623ad",
+      "migrations_dir": "../../migrations"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/2 * * * *", "0 3 * * *", "0 */6 * * *", "30 4 * * 1"]
+  },
+  "vars": {
+    "APP_ENV": "production",
+    "TASKS_PER_TICK": "2",
+    "MAX_IMAGES_PER_REPO": "3",
+    "WORKERS_AI_MODEL": "@cf/qwen/qwen3.8-27b"
+  }
+}

@@ -1,0 +1,176 @@
+# GitNote Android（0.1.0，Phase 2 MVP）
+
+GitNote 的 Android 客户端：Kotlin + Jetpack Compose + Mochi Compose 0.8.1。首次启动自动匿名注册，无需登录即可浏览「推荐 → 发现 → 详情 → 收藏 / 动态 / 我的」。
+
+> 状态日期：2026-12-28。本目录为 Phase 2 新增代码；未改动 `../research/` 与 `../backend/` 既有设计文档（仅在 `research/DEVELOPMENT_ROADMAP.md` 与 `research/README.md` 追加执行进度，并在 `../backend/` 补充 Phase 2 所需的行为上报接口与本地测试）。API 入口集中配置与迁移说明见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。
+
+## 1. 已验证与待验证
+
+**已验证（本机，2026-12-28；Android 15 / API 35 无窗口模拟器 `GitNotePhase2Qa`，软件渲染，本地 QA API `http://127.0.0.1:8787` + 临时种子 24 个演示项目）**
+
+- 构建：`./gradlew assembleDebug` 成功（`./gradlew --version` 确认 Gradle 9.6.1 / Kotlin 2.3.21 / JDK 21.0.10）；`./gradlew testDebugUnitTest` 通过（`TextFormatTest` 7 项）。
+- Release 构建与签名（2026-12-28 更新）：现有内部发布密钥库 `keystore/gitnote-release.jks`（RSA 3072、PKCS12、有效期 10000 天、DN `CN=GitNote, OU=Internal, O=GitNote`）保持不变，密码等保存在被忽略的 `keystore.properties`；**请妥善保管这两个文件，禁止重新生成 JKS**（丢失后无法覆盖升级已安装的正式包）。已使用集中配置的生产入口 `https://gitnote.pwapi.cn` 重新构建 0.1.0 正式版本 `app/build/outputs/apk/release/app-release.apk`（`versionName=0.1.0`、`versionCode=1`，约 12MB，V1+V2 签名，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`，APK SHA-256 `b1ae8c4ef0c66442fbb7eebda6b5cade7b21dcf2908cc08c460c002fc65d4492`）；`ALLOW_API_BASE_OVERRIDE=false`，Release 不能运行时改 API 地址；DEX 仅含 `https://gitnote.pwapi.cn`，无 `pages.dev`/开发地址/密钥。应用图标已采用 GitHub 风格 04（黑白猫脸徽章，`src/main/res/mipmap-*` + `mipmap-anydpi-v26` 自适应图标），真机应用信息页已确认显示。此前内部测试版本 `0.2.0-phase2(2000)`（APK SHA-256 `f56943881afbacce9311f4a719de7ee5e13dd5b1b984b6313f004c371a71dd44`）已备份到本地被忽略目录 `rollback/gitnote-release-0.2.0-phase2-pre-0.1.0.apk`。旧 debug 与占位地址 release 包同样保留在 `rollback/`（详见第 3 节与架构文档回滚章节）。旧内部包 `versionCode=2000` 高于 `0.1.0` 的 `1`，不能直接覆盖安装；真机上的旧测试包已卸载并安装 0.1.0（同签名）。
+- Release 真机验证（2026-12-28，Redmi K20 Pro，中国移动 LTE + 后续 Wi-Fi `S-GDPI`）：卸载旧 debug 包后安装签名 Release；冷启动 `am start -W TotalTime=485ms`；匿名登录/会话创建成功（D1 新增用户/会话）；完成隐私引导并选择 4 个兴趣（D1 `user_preferences`/`user_interests` 同步）；推荐瀑布流、发现页、详情页加载正常；收藏 AFFiNE 后 D1 `user_bookmarks` 出现记录，收藏页可见；我的页统计（1 收藏 / 4 兴趣）正确；“清除全部个人数据”后 D1 用户/会话/收藏清零并回到引导页；logcat 无崩溃。Wi-Fi 阶段扩展验证：搜索 `note` 打开 joplin 详情，点赞/关注写入 D1（`user_likes=1`/`user_follows=1`），主题切深色写入 D1 后恢复系统，横屏与 1.3 倍字体渲染正常并恢复系统设置，清除数据后账号清理，logcat 无崩溃。
+- Release 模拟器验证（2026-12-28，临时 Android 15 AVD，已清理）：安装签名 Release，匿名登录在 D1 新增用户/会话；选择“仅浏览，不参与统计”并跳过兴趣后信息流正常加载，D1 `analytics_enabled=0`、`onboarding_topics_json=[]`；冷启动 `TotalTime=3603ms` 为软件渲染模拟器数据，不作为性能基线。
+- Debug APK：`app/build/outputs/apk/debug/app-debug.apk`（约 17MB），`applicationId=com.gitnote.app`，`minSdk=23`、`targetSdk=35`、`compileSdk=36`。
+- 冷启动引导：隐私摘要（含「查看完整隐私摘要」弹窗）→ 选择「仅浏览，不参与统计」或「同意并继续」→ 兴趣分类多选可跳过 → `POST /v1/me/preferences` 写入偏好并同步 `user_interests` → 进入首页；选择 AI 后首屏为 AI 内容 + 探索内容混排。
+- 首页：5 Tab `MochiTabScaffold`；`LazyVerticalStaggeredGrid` 双列瀑布流；生成封面占位（首字母渐变）；推荐/热门/新兴切换；骨架屏；下拉刷新；隐藏（不感兴趣）；曝光与行为事件上报。
+- 详情页：媒体 `HorizontalPager`、封面 SVG、中文内容分区、质量分布、链接（README/GitHub/官网/许可证用外部浏览器）、README 安全纯文本（`SelectionContainer`，不执行 HTML）、Releases、相似项目；底部工具栏点赞/收藏/分享/打开 GitHub；停留 ≥3s 上报 `read` 带 `dwell_ms`；关注/取消关注。
+- 收藏：默认收藏夹不可删除；新建/重命名/删除自定义收藏夹；详情页收藏到收藏夹；取消收藏确认；空态「去发现页逛逛」可切换 Tab；离线缓存优先显示。
+- 发现：搜索防抖（350ms）、搜索历史、空态、分类 Chips、热门/新兴列表（`GET /v1/discover`）、筛选 Sheet（语言/最低 Star/创建时间/排序）可组合、可移除、清除筛选；筛选结果与空态正常。
+- 动态：关注项目列表（离线回退缓存）；「我的」：匿名昵称修改、收藏/喜欢/关注/兴趣统计、主题（系统/浅色/深色）、玻璃效果开关与功耗提示弹窗、省电图形模式、匿名统计与个性化开关、兴趣与偏好 Sheet（分类 + 权重滑杆）、浏览历史 Sheet（打开详情/删除/清空）、清除本地缓存、清除全部个人数据（`DELETE /v1/me` 服务端用户及其点赞/关注/兴趣级联清空，本地回到引导页并重新匿名注册）、关于/开源许可、开发者选项（仅 debug：API 地址覆盖、重新观看引导）。
+- 离线：停止本地 API 后下拉刷新显示缓存内容与「离线缓存」角标；强制停止后重启仍可展示缓存信息流；离线打开已缓存详情正常。
+- 行为上报：QA 数据库确认 `user_interactions`（open/like/follow/bookmark/read，`read.dwell_ms=190788`）与 `feed_impressions`（按用户/日聚合）落库；`analytics_enabled=0` 时不上报。
+- 未观察到应用崩溃（logcat 无 `FATAL EXCEPTION` / `AndroidRuntime` 崩溃）。
+
+**真机验证（2026-12-28；Redmi K20 Pro，Android 14 / SDK 34，8GB RAM，1080×2340，MIUI 开发者版；`adb reverse tcp:8787 tcp:8787` 连接本机 QA API + 临时种子 24 个项目）**
+
+- 安装 debug APK 成功；首次启动 `am start -W TotalTime=1068ms`，完成引导后首页内容正常（动态取色跟随系统壁纸为暖橙色；Mochi 玻璃 Tab 栏/卡片/底部工具栏渲染正常）。
+- 从系统桌面强制停止后再次启动：`TotalTime=400ms`；约 1.0s 时截图仍为骨架屏，约 2.0s 时已显示缓存信息流（首次点击启动到内容可见约 1.5~2s，未做多轮 P95 统计，仍标记待验证）。
+- 真机跑通：引导（同意统计 + 选择 AI/效率工具，服务端 `onboarding_topics` 与 `user_interests` 同步、`analytics_enabled=1`）、首页瀑布流滚动加载全部 24 条至「没有更多了」、详情页（媒体翻页指示、点赞、关注、收藏到默认收藏夹）、发现页搜索「note」、深色主题切换。
+- 行为落库：`user_interactions` 记录 open/like/follow/bookmark/read（`read.dwell_ms=76092`）、`feed_impressions` 1 行；收藏/喜欢/关注各 1 条；logcat 无 `FATAL EXCEPTION` / ANR。
+- 真机发现并修复：**玻璃模式下滚动页面时 Mochi Tab 栏收起为左下角灰色圆形悬浮按钮**（真机同样复现，非模拟器渲染问题）→ `MochiTabScaffold(collapseOnScroll = false)`，滚动时 5 个 Tab 始终固定显示，重新安装验证正常。
+- 待说明：该真机为 Android 14 + 8GB 内存，不满足「Android 10~11 低端机」覆盖要求；低端机/Android 10~11、3 天稳定性与 P95 仍为 **待验证**。
+- 设备状态（2026-12-28 更新）：旧 QA debug 包已卸载，真机当前安装的是指向 `https://gitnote.pwapi.cn` 的签名 Release 0.1.0（GitHub 风格 04 图标，测试账号与 App 测试数据已清理，Wi-Fi 已恢复）。旧 QA debug APK 与占位地址 Release APK 保留在 `rollback/gitnote-qa-debug-pre-edge.apk`、`rollback/gitnote-release-placeholder-pre-edge.apk`（`rollback/` 已加入 `.gitignore`，不提交版本库）。
+
+**待验证（需要真机 / 正式后端 / 凭据）**
+
+- 待验证：至少 3 台真机（含 Android 10~11 低端机）连续 3 天稳定性与崩溃率（Phase 2 出口条件）。
+- 待验证：首屏 P95 < 2s（本地网络/中端机）；软件渲染模拟器冷启动到首帧约 1~9s（首次 JIT 波动大），不可作为真机性能结论。
+- 待验证：玻璃效果（`mochiGlassMaterials()`）在真机上的耗电与低端机性能；Redmi K20 Pro（Android 14）上视觉与交互已验证正常。
+- 已验证：正式后端入口 `https://gitnote.pwapi.cn`（pwdns CNAME -> Cloudflare Pages `gitnote-api-edge`）与 HTTPS 证书；Release 默认读取 `api-endpoints.properties` 的生产地址，在 PC 国内宽带 WLAN 通过 `smoke:edge` 30/30（含认证/偏好/收藏夹/收藏读写/错误分支/临时账号清理），在 Redmi K20 Pro 中国移动 LTE 与 Wi-Fi `S-GDPI` 下均通过匿名登录与信息流加载，D1 可查新增用户且测试后已清理；Release APK 仅含生产入口、不含开发地址或密钥。之前关于 `https://gitnote-api-edge.pages.dev` 的 30/30、中国网络与完整 QA 记录仍保留在架构文档第 8 节，作为回退入口历史验证。
+- 已验证（网络/适配）：Release 在真机中国移动 LTE IPv4 与 Wi-Fi `S-GDPI` IPv4 下均通过健康检查、匿名登录、内容加载、搜索、详情、点赞/关注、收藏、主题、清除账号及 D1 读写（以上完整业务 QA 在 `pages.dev` 入口完成；切换 `gitnote.pwapi.cn` 后已完成 PC 30/30 与双网络登录/信息流实测）；PC 国内宽带 WLAN IPv4 也通过；横屏与 1.3 倍字体渲染正常；Android 15 模拟器安装/登录/浏览正常。
+- 待验证（网络/长期）：中国移动 LTE 到 Cloudflare IPv6 TLS 重置，OkHttp 实测自动回退 IPv4 但会增加延迟（系统 curl 默认 IPv6 会失败）；真机 Wi-Fi `S-GDPI` 无全局 IPv6 地址，Wi-Fi IPv6 仍未测；其他运营商、Android 10~11 低端真机、多台真机连续 3 天/后端 24–48h 稳定性、pwdns 子域与 `*.pages.dev` 长期可用性仍待验证；修改 pwdns 记录后若手机缓存旧 `error.pwdns.org`，需刷新 DNS 或重连 Wi-Fi。
+- 待验证：release 混淆（当前 `isMinifyEnabled=false`）；应用图标已接入 GitHub 风格 04（黑白猫脸徽章自适应图标，真机应用信息页已确认）；`versionCode` 已从 `0.1.0` 的 `1` 起步，后续正式发版按 `2, 3, ...` 递增。同签名覆盖升级已实测：旧占位 Release 与当前 Release 证书一致，`adb install -r` 旧包后再覆盖安装当前包均成功且无需卸载；0.1.0 已完成构建、签名校验、字符串扫描、图标展示与 `gitnote.pwapi.cn` 双网络真机安装验证（切换域名后未重跑完整业务回归，业务代码未变）；旧内部测试包 2000 因降级限制不可直接覆盖 0.1.0。
+- 待验证：多语言/大字体/横屏/平板与折叠屏适配；未做专门的真机旋转回归。
+- 待验证：Android Keystore 异常回退路径的真机覆盖（当前实现失败时退回内存 token）。
+
+## 2. 目录结构
+
+```
+android/
+├─ gradlew / gradlew.bat / gradle/wrapper/   # Gradle 9.6.1 Wrapper（离线可复用本机 gradle 缓存）
+├─ settings.gradle.kts / build.gradle.kts / gradle.properties
+├─ api-endpoints.properties                 # 集中 API 入口默认值：dev/staging/prod（无密钥）
+├─ keystore/（被忽略）+ keystore.properties（被忽略） # 既有发布签名，禁止重建
+├─ rollback/（被忽略）                       # 旧 APK 回滚备份
+└─ app/
+   ├─ build.gradle.kts                        # AGP 9.1.1、版本 0.1.0(1)、环境校验与 BuildConfig 注入
+   └─ src/
+      ├─ debug/AndroidManifest.xml + res/xml/network_security_config.xml   # 仅 debug 允许明文 HTTP（本地 API）
+      ├─ test/java/.../TextFormatTest.kt       # 纯函数单元测试
+      └─ main/java/com/gitnote/app/
+         ├─ GitNoteApplication.kt              # AppContainer（手动 DI）、Coil ImageLoader、定时 flush 事件
+         ├─ MainActivity.kt / GitNoteApp.kt    # 主题、作用域 ViewModelStore、MochiNavHost、5 Tab、路由
+         ├─ core/
+         │  ├─ model/Models.kt                 # 与 /v1 API 对应的 @Serializable DTO
+         │  ├─ common/TextFormat.kt            # 数字/时间/标签/摘要格式化（minSdk 23，无 java.time）
+         │  ├─ common/ExternalLinks.kt         # 外链校验与 ACTION_VIEW / 分享
+         │  ├─ datastore/SettingsStore.kt      # DataStore Preferences（主题、玻璃、开关、权重、设备 ID 等）
+         │  ├─ datastore/TokenStore.kt         # Android Keystore AES-GCM 保存会话 token
+         │  ├─ database/GitNoteDatabase.kt     # SQLiteOpenHelper：信息流/详情/收藏/历史/待上报/hidden 缓存
+         │  ├─ network/ApiClient.kt            # OkHttp 4.12 + kotlinx.serialization；匿名注册、401 刷新重试、错误归类
+         │  ├─ network/EventRecorder.kt        # 曝光与交互事件队列、去重、批量上报（≤50/批）
+         │  └─ designsystem/Theme.kt + Components.kt  # GitNoteTheme、玻璃门控、RepoCard/RepoCover/骨架/空态等
+         ├─ data/GitNoteRepository.kt          # 缓存优先仓库层（feed/detail/discover/search/bookmarks/history/me/prefs）
+         └─ feature/
+            ├─ feed/        FeedViewModel + FeedScreen
+            ├─ detail/      DetailViewModel + DetailScreen
+            ├─ discover/    DiscoverViewModel + DiscoverScreen
+            ├─ bookmarks/   BookmarksViewModel + BookmarksScreen
+            ├─ activity/    ActivityViewModel + ActivityScreen
+            ├─ profile/     ProfileViewModel + ProfileScreen
+            └─ onboarding/  OnboardingViewModel + OnboardingScreen
+```
+
+## 3. 构建与运行
+
+要求：JDK 17+（本机使用 `D:\Android Studio\jbr`，JDK 21.0.10）；Android SDK Platform 36 与 Build-Tools；`ANDROID_HOME` 指向 SDK。
+
+```bash
+cd android
+export JAVA_HOME="/d/Android Studio/jbr"          # Git Bash 示例
+export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+配置后端地址（集中配置在 `android/api-endpoints.properties`，当前默认值）：
+
+```properties
+apiBaseUrl.dev=http://10.0.2.2:8787
+apiBaseUrl.staging=
+apiBaseUrl.prod=https://gitnote.pwapi.cn
+```
+
+```bash
+# Development（debug，默认 10.0.2.2:8787；真机可传局域网地址）
+./gradlew assembleDebug
+./gradlew assembleDebug -Pgitnote.apiBaseUrl.dev=http://192.168.1.10:8787
+
+# Staging（保留构建类型；必须显式提供 HTTPS，当前无独立 Staging 后端）
+./gradlew assembleStaging -Pgitnote.apiBaseUrl.staging=https://staging.example
+
+# Production（release，必须为 HTTPS；默认读取 api-endpoints.properties 的 prod 地址）
+./gradlew assembleRelease
+# 临时覆盖（会做 HTTPS 校验；最终生产地址仍以集中配置为准）
+./gradlew assembleRelease -Pgitnote.apiBaseUrl.prod=https://api.example.com
+```
+
+优先级：`-Pgitnote.apiBaseUrl.<env>` > 旧参数 `-Pgitnote.apiBaseUrl` > `api-endpoints.properties`。Release/Staging 传入 `http://` 会直接构建失败；Debug 包在「我的 → 开发者选项 → API 地址」可运行时覆盖（仅 `ALLOW_API_BASE_OVERRIDE=true` 的 debug 构建显示），用于真机连接局域网后端；Release 中该覆盖被网络层与配置层双重禁用。未来更换域名只改 `api-endpoints.properties` 对应行或用构建参数，不需要改页面/Repository。
+
+本地联调：启动后端 `cd backend && node apps/cli/src/main.ts serve --port 8787`（需先 `npm run db:migrate`、`npm run seed:config` 并通过 CLI `import` 或 `tick` 产生已发布内容）。
+
+## 4. 依赖与工程决策（Phase 2 初始实现）
+
+- **Mochi**：`io.github.feice11:mochi-compose:0.8.1` + `mochi-icons:0.8.1`（同调研锁定版本）；Compose BOM `2026.02.00`、`activity-compose 1.12.3`、Kotlin/Compose/Serialization 插件 `2.3.21`、AGP `9.1.1`、Gradle `9.6.1`。
+- **OkHttp 4.12.0**（而非 5.x）：`okhttp-android:5.5.1` 要求 compileSdk 37，与锁定 compileSdk 36 冲突；4.12.0 亦满足 Coil 3.4.0 POM 约束。
+- **DataStore Preferences 1.2.1**（而非 1.3.0）：`datastore-core:1.3.0` 的 manifest `minSdk=24`，与项目 `minSdk=23` 冲突。
+- **Coil 3.4.0**（`coil-compose`/`coil-network-okhttp`/`coil-svg`）：只对非生成封面加载网络图；后端生成封面（`storageMode=generated` 或 `/v1/covers/`）在卡片上使用本地首字母渐变占位，避免 1200×630 SVG 在窄卡片中裁切失调；详情页仍加载完整 SVG。
+- **未引入 Retrofit / Room / Hilt**（减少 KSP/注解处理与版本风险）：网络层为 OkHttp + kotlinx.serialization 手写 `ApiClient`；本地缓存用 `SQLiteOpenHelper`（`gitnote_cache.db`）；依赖注入为 `AppContainer` + CompositionLocal + `appViewModel` 工厂。后续阶段如需迁移到 Room/Hilt，可保持 Repository 接口不变。
+- **事件队列**：`pending_events`/`pending_impressions` 写入本地 SQLite，`EventRecorder` 600ms 去抖 + 应用级 30s 周期 flush，批量 ≤50，幂等 `client_event_id`；关闭匿名统计立即停止记录并清空待上报队列。
+- **安全与 API 入口**：GitHub Token 与 AI Key 不进入 APK；仅保存匿名会话 token（Android Keystore AES-GCM）；debug 明文 HTTP 仅通过 debug 专属 `network_security_config.xml` 放行；Release 只允许构建期注入的 HTTPS 地址，`ApiClient`/`GitNoteApplication`/`GitNoteRepository` 拒绝运行时覆盖；APK 已扫描无开发地址与本地密钥值。域名迁移与回滚步骤见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。
+
+## 5. 已验证的 Mochi 0.8.1 用法与注意点
+
+- `MochiText`/`Text` 无 `fontWeight` 参数，统一用 `style = MochiTheme.textStyles.xxx.copy(fontWeight = FontWeight.Y)`。
+- `Modifier.mochiNavSharedElement` 需要 `CornerBasedShape`；`MochiRoundedRectangle`/`RoundedCornerShape` 可用。
+- `MochiSheet` 的 `hideNavigationBar` 默认 `true` 会切系统栏，项目内统一传 `false`；关闭面板使用 `sheet.hide()` 并在 `onDismiss` 回调里清理 UI 状态与跳转，避免在隐藏动画未结束时导航导致转场卡住。
+- 使用 `mochiGlassMaterials()`（玻璃）与 `MochiMaterials()`（纯色）切换；`MochiGraphics.level = MochiGraphicsLevel.Mid` 对应「省电图形模式」。
+- `MochiTheme` 下切换玻璃/纯色材料会导致位于该主题内的 `rememberSaveable` 丢失，因此 5 Tab 选中状态（`rememberMochiTabScaffoldState`）已提升到 `GitNoteTheme` 外层。
+- 从 `MochiLargeTitleScaffold` 页面（「我的」浏览历史）跳详情时，默认 `IosPush` 共享顶栏转场在模拟器上会卡在转场遮罩（整屏底色）；该入口显式使用 `MochiPageTransition.MochiDepthPush`，返回状态保留正常。其余卡片入口使用来源变形（`mochiNavSource`/`mochiNavSharedElement`）转场。
+- 未使用 `MochiSkeleton`（Phase 0 记录其在无窗口模拟器崩溃），改为自定义 `SkeletonBox` 微光占位。
+- `MochiDialog` 点击 action 后自动关闭；`MochiTabScaffold` 的 `collapseOnScroll` 默认为 `true`，在玻璃模式下滚动会在左下角显示灰色圆形当前 Tab 按钮，真机观感不佳；项目显式传 `collapseOnScroll = false`，保持 5 Tab 常驻。
+
+## 6. 页面与功能对应
+
+| 任务 | 实现位置 | 说明 |
+| --- | --- | --- |
+| P2-1 工程与基础设施 | `AppContainer`、`ApiClient`、`EventRecorder`、`SettingsStore`、`TokenStore`、`GitNoteDatabase`、`GitNoteRepository` | 首次启动 `ensureSession()` 自动 `POST /v1/auth/anonymous`；401 自动刷新 token 重试一次；429/5xx/离线统一 `ApiResult.Failure` 文案；缓存优先 + 离线回退 |
+| P2-2 设计系统 | `core/designsystem/Theme.kt`、`Components.kt` | `GitNoteTheme`、玻璃门控低端提示、主题切换、`RepoCard`/`RepoRow`/`RepoCover`/`GeneratedCover`/`SkeletonBox`/`EmptyStateView`/`ErrorState`/`TagPill`/`OfflineCacheBadge` |
+| P2-3 首页瀑布流 | `feature/feed` | 双列交错瀑布流、频道切换、兴趣首屏混排（`forYou` 签名：兴趣分类 + 探索交错）、隐藏不感兴趣、曝光快照（900ms 去抖）与行为上报 |
+| P2-4 详情页 | `feature/detail` | 媒体 Pager、中文内容、统计/许可证、外部链接、安全 README、Releases、Similar、底部玻璃工具栏、停留计时 |
+| P2-5 发现页 | `feature/discover` | 搜索（`/v1/search`，防抖、历史、空态）+ 列表模式（`/v1/discover`，频道/分类/筛选）；筛选 Sheet 与可移除条件 Chips |
+| P2-6 收藏 | `feature/bookmarks`、`DetailScreen` 收藏 Sheet | 收藏夹 CRUD、卡片取消收藏确认、离线缓存、空态跳发现 |
+| P2-7 我的 | `feature/profile` | 匿名昵称、统计、主题/玻璃/省电、隐私开关、兴趣权重与分类、浏览历史、清除缓存/全部个人数据、关于/许可、debug 开发者选项 |
+| P2-8 冷启动引导 | `feature/onboarding` | 隐私摘要（可选统计）→ 兴趣分类（可跳过）→ 初始化偏好与兴趣，首屏按兴趣混排 |
+| 动态（补充 Tab） | `feature/activity` | 关注项目列表（复用 `/v1/follows` + 缓存），空态回首页 |
+
+## 7. 后端配合改动（同一阶段已落到 `../backend/`）
+
+- 新增 `POST /v1/interactions`（事件类型白名单、`client_event_id` 幂等、≤50 条/批）与 `POST /v1/feed/impressions`（按用户/日聚合，最多 300 条）；`GET /v1/config` 的 `features.interactions=true`。
+- 新增 `GET /v1/discover`（`channel=recommend|hot|new`、`category`、`language`、`min_stars`、`max_stars`、`created_days`、`sort=relevance|stars|updated`、游标分页、公开缓存 300s），供发现页非搜索列表使用；`/v1/search` 契约保持不变。
+- `PUT /v1/me/preferences` 写入 `onboarding_topics` 时同步 `user_interests`（显式兴趣 `score=0.9`、取消的分类标记 `removed=1`），使 `/v1/me` 的 `stats.interests` 与后续推荐可用。
+- 后端测试见 `../backend/README.md`（当前 46 项通过）。
+
+## 8. 已知限制（Phase 2 内部版）
+
+- 事件上报仅在 `analytics_enabled=true` 时记录；关闭时本地待上报队列会被清空。
+- 相似项目、浏览历史等无卡片来源入口的导航动画与卡片入口略有差异（见第 5 节）。
+- 首次进入部分页面（如「我的」「发现」）在模拟器软件渲染下可能出现首帧点击被吞（JIT 编译期间），真机流畅度待验证。
+- 首页离线角标位于头部下方，滚动时与卡片顶部轻微重叠；发现页空态按钮在首屏底部可能被玻璃 Tab 栏部分遮挡（可上滑点击），均为视觉细节问题，列入后续打磨。
+- 从强制停止状态启动到缓存信息流可见在 Redmi K20 Pro 上约 1.5~2s（约 1s 时仍显示骨架屏），后续可通过同步读取缓存/预取进一步压缩。
+- 未实现 Phase 3/4 功能：举报入口、关注动态内容更新流、服务端个性化排序、R2 图片等。

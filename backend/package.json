@@ -1,0 +1,28 @@
+{
+  "name": "gitnote-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "GitNote Phase 1 backend MVP: content engine, API worker, CLI and D1 migrations",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "db:migrate": "node apps/cli/src/main.ts migrate",
+    "seed:config": "node apps/cli/src/main.ts seed-config",
+    "seed:sql": "node scripts/generate-seed-sql.ts",
+    "dev:api": "node apps/cli/src/main.ts serve",
+    "worker:api": "wrangler dev -c apps/api-worker/wrangler.jsonc --local --port 8787 --persist-to .wrangler/state",
+    "worker:engine": "wrangler dev -c apps/engine-worker/wrangler.jsonc --local --port 8788 --persist-to .wrangler/state",
+    "pages:deploy": "wrangler --cwd apps/api-edge pages deploy --force",
+    "smoke:edge": "node scripts/smoke-api-edge.mjs",
+    "d1:migrate": "wrangler d1 migrations apply gitnote-db --local -c apps/api-worker/wrangler.jsonc --persist-to .wrangler/state",
+    "d1:seed": "wrangler d1 execute gitnote-db --local -c apps/api-worker/wrangler.jsonc --persist-to .wrangler/state --file=seeds/seed-dev.sql",
+    "d1:export": "wrangler d1 export gitnote-db --remote -c apps/api-worker/wrangler.jsonc --output=.backups/d1-export.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261223.1",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2",
+    "wrangler": "4.177.0"
+  }
+}

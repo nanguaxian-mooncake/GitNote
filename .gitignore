@@ -1,0 +1,32 @@
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/
+*.iml
+
+# Local design scratch and archives
+vibe_images/
+research/research.zip
+
+# Secrets and signing material (defense in depth; sub-project .gitignore also covers these)
+**/.dev.vars
+**/.dev.vars.*
+!**/.dev.vars.example
+**/keystore.properties
+**/*.jks
+**/*.keystore
+**/local.properties
+**/rollback/
+
+# Dependencies and build outputs
+**/node_modules/
+**/.wrangler/
+**/.data/
+**/.backups/
+**/.gradle/
+**/.kotlin/
+**/build/
+**/.externalNativeBuild/
+**/.cxx/

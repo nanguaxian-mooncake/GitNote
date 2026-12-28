@@ -1,0 +1,336 @@
+import type { AiContentInput, AiResult, AiUsage } from '../../domain/src/types.ts';
+import { CATEGORIES } from '../../domain/src/config.ts';
+import { buildSystemPrompt, buildTemplateContent, buildUserPrompt, extractJsonObject } from '../../engine-core/src/content.ts';
+
+export type AiErrorCode = 'config' | 'auth' | 'balance' | 'rate_limit' | 'timeout' | 'upstream' | 'invalid_response' | 'network' | 'disabled';
+
+export class AiProviderError extends Error {
+  code: AiErrorCode;
+  status: number;
+  retryable: boolean;
+  constructor(code: AiErrorCode, message: string, options: { status?: number; retryable?: boolean } = {}) {
+    super(message);
+    this.code = code;
+    this.status = options.status ?? 0;
+    this.retryable = options.retryable ?? true;
+  }
+}
+
+export interface AiProvider {
+  readonly id: string;
+  readonly modelId: string;
+  generate(input: AiContentInput): Promise<AiResult>;
+}
+
+export interface DeepSeekOptions {
+  apiKey: string;
+  modelId?: string;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  now?: () => number;
+  maxTokens?: number;
+}
+
+export function isDeepSeekPeak(nowMs: number): boolean {
+  const date = new Date(nowMs);
+  const day = date.getUTCDay();
+  if (day === 0 || day === 6) return false;
+  const hour = date.getUTCHours();
+  return (hour >= 1 && hour < 4) || (hour >= 6 && hour < 10);
+}
+
+/** DeepSeek USD per 1M tokens; peak windows double the off-peak price. */
+export function deepSeekPricing(nowMs: number): { inputPerM: number; outputPerM: number; peak: boolean } {
+  const peak = isDeepSeekPeak(nowMs);
+  return peak ? { inputPerM: 0.3, outputPerM: 1.2, peak } : { inputPerM: 0.15, outputPerM: 0.6, peak };
+}
+
+export function computeDeepSeekCostMicros(tokensIn: number, tokensOut: number, nowMs: number): number {
+  const pricing = deepSeekPricing(nowMs);
+  return Math.round(tokensIn * pricing.inputPerM + tokensOut * pricing.outputPerM);
+}
+
+export class DeepSeekProvider implements AiProvider {
+  readonly id = 'deepseek';
+  readonly modelId: string;
+  readonly apiKey: string;
+  readonly baseUrl: string;
+  readonly fetchImpl: typeof fetch;
+  readonly timeoutMs: number;
+  readonly now: () => number;
+  readonly maxTokens: number;
+
+  constructor(options: DeepSeekOptions) {
+    if (!options.apiKey) throw new AiProviderError('config', 'DEEPSEEK_API_KEY 未配置', { retryable: false });
+    this.apiKey = options.apiKey;
+    this.modelId = options.modelId ?? 'deepseek-flash';
+    this.baseUrl = options.baseUrl ?? 'https://api.deepseek.com';
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.now = options.now ?? Date.now;
+    this.maxTokens = options.maxTokens ?? 1200;
+  }
+
+  async generate(input: AiContentInput): Promise<AiResult> {
+    const now = this.now();
+    const body = {
+      model: this.modelId,
+      messages: [
+        { role: 'system', content: buildSystemPrompt(CATEGORIES) },
+        { role: 'user', content: buildUserPrompt(input) },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.3,
+      max_tokens: this.maxTokens,
+      stream: false,
+    };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === 'AbortError';
+      throw new AiProviderError(aborted ? 'timeout' : 'network', aborted ? `DeepSeek 请求超时（${this.timeoutMs}ms）` : 'DeepSeek 网络请求失败', { retryable: true });
+    } finally {
+      clearTimeout(timer);
+    }
+    const text = await response.text();
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const parsed = JSON.parse(text) as { error?: { message?: string } };
+        detail = parsed.error?.message ? `: ${parsed.error.message.slice(0, 200)}` : '';
+      } catch {
+        // ignore non-JSON error body
+      }
+      if (response.status === 402) throw new AiProviderError('balance', `DeepSeek 余额不足${detail}`, { status: 402, retryable: false });
+      if (response.status === 401 || response.status === 403) throw new AiProviderError('auth', `DeepSeek 鉴权失败${detail}`, { status: response.status, retryable: false });
+      if (response.status === 429) throw new AiProviderError('rate_limit', `DeepSeek 限流${detail}`, { status: 429, retryable: true });
+      if (response.status >= 500) throw new AiProviderError('upstream', `DeepSeek 服务异常 ${response.status}${detail}`, { status: response.status, retryable: true });
+      throw new AiProviderError('upstream', `DeepSeek 返回 ${response.status}${detail}`, { status: response.status, retryable: false });
+    }
+    let parsed: { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new AiProviderError('invalid_response', 'DeepSeek 响应不是合法 JSON', { retryable: true });
+    }
+    const content = parsed.choices?.[0]?.message?.content ?? '';
+    if (!content.trim()) throw new AiProviderError('invalid_response', 'DeepSeek 返回空内容', { retryable: true });
+    const tokensIn = Number(parsed.usage?.prompt_tokens ?? 0);
+    const tokensOut = Number(parsed.usage?.completion_tokens ?? 0);
+    const usage: AiUsage = {
+      provider: this.id,
+      model_id: this.modelId,
+      tokens_in: tokensIn,
+      tokens_out: tokensOut,
+      cost_micros: computeDeepSeekCostMicros(tokensIn, tokensOut, now),
+    };
+    return { output: extractJsonObject(content) ?? content, raw_text: content, usage };
+  }
+}
+
+export interface WorkersAiOptions {
+  accountId?: string;
+  apiToken?: string;
+  modelId?: string;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  aiBinding?: { run: (model: string, inputs: Record<string, unknown>) => Promise<unknown> };
+}
+
+function extractMessageText(message: Record<string, unknown>): string {
+  const content = message.content ?? message.text;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object') {
+          const item = part as Record<string, unknown>;
+          return typeof item.text === 'string' ? item.text : '';
+        }
+        return '';
+      })
+      .join('');
+  }
+  return '';
+}
+
+function parseWorkersAiResult(result: unknown): { text: string; tokensIn: number; tokensOut: number } {
+  if (typeof result === 'string') return { text: result, tokensIn: 0, tokensOut: 0 };
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    const usage = (record.usage ?? (record.result as Record<string, unknown> | undefined)?.usage) as Record<string, unknown> | undefined;
+    const tokensIn = Number(usage?.prompt_tokens ?? usage?.input_tokens ?? 0) || 0;
+    const tokensOut = Number(usage?.completion_tokens ?? usage?.output_tokens ?? 0) || 0;
+    if (Array.isArray(record.choices) && record.choices.length > 0) {
+      const first = record.choices[0] as Record<string, unknown>;
+      const message = (first && typeof first === 'object' && first.message && typeof first.message === 'object' ? first.message : first) as Record<string, unknown>;
+      const text = extractMessageText(message ?? {});
+      if (text) return { text, tokensIn, tokensOut };
+    }
+    const nestedResult = record.result;
+    if (nestedResult && typeof nestedResult === 'object' && !Array.isArray(nestedResult) && !('choices' in record) && !('response' in record)) {
+      const inner = parseWorkersAiResult(nestedResult);
+      if (inner.text) return { text: inner.text, tokensIn: inner.tokensIn || tokensIn, tokensOut: inner.tokensOut || tokensOut };
+    }
+    const response = record.response ?? record.result ?? record.output_text;
+    const text = response && typeof response === 'object' && !Array.isArray(response) ? JSON.stringify(response) : String(response ?? '');
+    return { text, tokensIn, tokensOut };
+  }
+  return { text: '', tokensIn: 0, tokensOut: 0 };
+}
+
+export class WorkersAiProvider implements AiProvider {
+  readonly id = 'cloudflare_workers_ai';
+  readonly modelId: string;
+  readonly accountId: string | null;
+  readonly apiToken: string | null;
+  readonly baseUrl: string;
+  readonly fetchImpl: typeof fetch;
+  readonly timeoutMs: number;
+  readonly aiBinding: WorkersAiOptions['aiBinding'];
+
+  constructor(options: WorkersAiOptions) {
+    if (!options.aiBinding && (!options.accountId || !options.apiToken)) {
+      throw new AiProviderError('config', 'Workers AI 需要 AI binding 或 CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN', { retryable: false });
+    }
+    this.accountId = options.accountId ?? null;
+    this.apiToken = options.apiToken ?? null;
+    this.modelId = options.modelId ?? '@cf/qwen/qwen3.8-27b';
+    this.baseUrl = options.baseUrl ?? 'https://api.cloudflare.com/client/v4';
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.aiBinding = options.aiBinding;
+  }
+
+  async generate(input: AiContentInput): Promise<AiResult> {
+    const payload: Record<string, unknown> = {
+      messages: [
+        { role: 'system', content: `${buildSystemPrompt(CATEGORIES)}\n\n严格只输出一个 JSON 对象，不要输出 Markdown 代码块或额外解释。` },
+        { role: 'user', content: buildUserPrompt(input) },
+      ],
+      temperature: 0.3,
+      max_tokens: 2400,
+    };
+    // Qwen 3.8 defaults to xhigh reasoning; low keeps the full JSON answer inside the token budget.
+    if (this.modelId.includes('qwen3.8')) payload.reasoning_effort = 'low';
+    const usage: AiUsage = { provider: this.id, model_id: this.modelId, tokens_in: 0, tokens_out: 0, cost_micros: 0 };
+    let rawResult: unknown;
+    if (this.aiBinding) {
+      try {
+        rawResult = await this.aiBinding.run(this.modelId, payload);
+      } catch (error) {
+        throw new AiProviderError('upstream', `Workers AI binding 调用失败: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`, { retryable: true });
+      }
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.baseUrl}/accounts/${this.accountId}/ai/run/${this.modelId}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${this.apiToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        const aborted = error instanceof Error && error.name === 'AbortError';
+        throw new AiProviderError(aborted ? 'timeout' : 'network', aborted ? `Workers AI 请求超时（${this.timeoutMs}ms）` : 'Workers AI 网络请求失败', { retryable: true });
+      } finally {
+        clearTimeout(timer);
+      }
+      const text = await response.text();
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) throw new AiProviderError('auth', `Workers AI 鉴权失败 ${response.status}`, { status: response.status, retryable: false });
+        if (response.status === 429) throw new AiProviderError('rate_limit', 'Workers AI 限流或额度用尽 429', { status: 429, retryable: true });
+        throw new AiProviderError(response.status >= 500 ? 'upstream' : 'upstream', `Workers AI 返回 ${response.status}: ${text.slice(0, 160)}`, { status: response.status, retryable: response.status >= 500 || response.status === 429 });
+      }
+      let parsed: { success?: boolean; result?: unknown; errors?: { message?: string }[] };
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new AiProviderError('invalid_response', 'Workers AI 响应不是合法 JSON', { retryable: true });
+      }
+      if (parsed.success === false) {
+        throw new AiProviderError('upstream', `Workers AI 错误: ${parsed.errors?.[0]?.message?.slice(0, 160) ?? 'unknown'}`, { retryable: true });
+      }
+      rawResult = parsed.result;
+    }
+    const extracted = parseWorkersAiResult(rawResult);
+    if (!extracted.text.trim()) throw new AiProviderError('invalid_response', 'Workers AI 返回空内容', { retryable: true });
+    usage.tokens_in = extracted.tokensIn;
+    usage.tokens_out = extracted.tokensOut;
+    return { output: extractJsonObject(extracted.text) ?? extracted.text, raw_text: extracted.text, usage };
+  }
+}
+
+export class TemplateProvider implements AiProvider {
+  readonly id = 'template';
+  readonly modelId = 'template-v1';
+  async generate(input: AiContentInput): Promise<AiResult> {
+    const { raw } = buildTemplateContent(input);
+    return {
+      output: raw,
+      raw_text: JSON.stringify(raw),
+      usage: { provider: this.id, model_id: this.modelId, tokens_in: 0, tokens_out: 0, cost_micros: 0 },
+    };
+  }
+}
+
+export class MockAiProvider implements AiProvider {
+  readonly id = 'mock';
+  readonly modelId = 'mock-v1';
+  readonly handler: (input: AiContentInput) => unknown | Promise<unknown>;
+  constructor(handler: (input: AiContentInput) => unknown | Promise<unknown>) {
+    this.handler = handler;
+  }
+  async generate(input: AiContentInput): Promise<AiResult> {
+    const output = await this.handler(input);
+    const raw = typeof output === 'string' ? output : JSON.stringify(output);
+    return {
+      output,
+      raw_text: raw,
+      usage: { provider: this.id, model_id: this.modelId, tokens_in: 1000, tokens_out: 500, cost_micros: 0 },
+    };
+  }
+}
+
+export interface AiEnvConfig {
+  DEEPSEEK_API_KEY?: string;
+  DEEPSEEK_MODEL?: string;
+  DEEPSEEK_BASE_URL?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  WORKERS_AI_MODEL?: string;
+  AI_PROVIDER?: string;
+  AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<unknown> };
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}
+
+export function createAiProviders(env: AiEnvConfig): { primary: AiProvider[]; templates: TemplateProvider } {
+  const providers: AiProvider[] = [];
+  const mode = (env.AI_PROVIDER ?? 'auto').toLowerCase();
+  const fetchImpl = env.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  if ((mode === 'auto' || mode === 'deepseek') && env.DEEPSEEK_API_KEY) {
+    providers.push(new DeepSeekProvider({ apiKey: env.DEEPSEEK_API_KEY, modelId: env.DEEPSEEK_MODEL || 'deepseek-flash', baseUrl: env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com', fetchImpl, now: env.now }));
+  }
+  if (mode === 'auto' || mode === 'workers_ai' || mode === 'workers-ai') {
+    if (env.AI) {
+      providers.push(new WorkersAiProvider({ aiBinding: env.AI, modelId: env.WORKERS_AI_MODEL || undefined, fetchImpl }));
+    } else if (env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_API_TOKEN) {
+      providers.push(new WorkersAiProvider({ accountId: env.CLOUDFLARE_ACCOUNT_ID, apiToken: env.CLOUDFLARE_API_TOKEN, modelId: env.WORKERS_AI_MODEL || undefined, fetchImpl }));
+    }
+  }
+  return { primary: providers, templates: new TemplateProvider() };
+}

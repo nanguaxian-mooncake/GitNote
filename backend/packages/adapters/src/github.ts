@@ -1,0 +1,286 @@
+import type { GitHubContributor, GitHubRelease, GitHubRepo, SearchResultItem } from '../../domain/src/types.ts';
+import { parseRateLimitHeaders, quotaUpdateFromHeaders } from '../../engine-core/src/quota.ts';
+import type { QuotaState } from '../../engine-core/src/quota.ts';
+
+export class GitHubError extends Error {
+  status: number;
+  retryAfterMs: number | null;
+  rateLimited: boolean;
+  constructor(message: string, status: number, options: { retryAfterMs?: number | null; rateLimited?: boolean } = {}) {
+    super(message);
+    this.status = status;
+    this.retryAfterMs = options.retryAfterMs ?? null;
+    this.rateLimited = options.rateLimited ?? false;
+  }
+}
+
+export type GitHubResource = 'github_core' | 'github_search';
+
+export interface GitHubClientOptions {
+  token?: string | null;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  apiBase?: string;
+  webBase?: string;
+  userAgent?: string;
+  onQuota?: (resource: GitHubResource, headers: Headers, status: number) => Promise<void> | void;
+}
+
+export interface ReadmePayload {
+  path: string | null;
+  sha: string | null;
+  text: string;
+  bytes: number;
+}
+
+export interface ContributorsPayload {
+  count: number;
+  top: GitHubContributor[];
+}
+
+export interface ImageProbeResult {
+  ok: boolean;
+  status: number;
+  mime: string | null;
+  bytes: number | null;
+  reason?: string;
+}
+
+export class GitHubClient {
+  readonly token: string | null;
+  readonly fetchImpl: typeof fetch;
+  readonly timeoutMs: number;
+  readonly apiBase: string;
+  readonly webBase: string;
+  readonly userAgent: string;
+  readonly onQuota: GitHubClientOptions['onQuota'];
+
+  constructor(options: GitHubClientOptions = {}) {
+    this.token = options.token ?? null;
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.apiBase = options.apiBase ?? 'https://api.github.com';
+    this.webBase = options.webBase ?? 'https://github.com';
+    this.userAgent = options.userAgent ?? 'GitNote/0.1 (+https://github.com/gitnote)';
+    this.onQuota = options.onQuota;
+  }
+
+  private headers(accept: string, extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = {
+      Accept: accept,
+      'User-Agent': this.userAgent,
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...extra,
+    };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    return headers;
+  }
+
+  private async rawFetch(url: string, init: RequestInit & { resource?: GitHubResource } = {}): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
+      if (init.resource && this.onQuota) await this.onQuota(init.resource, response.headers, response.status);
+      return response;
+    } catch (error) {
+      const message = error instanceof Error && error.name === 'AbortError' ? `GitHub request timed out after ${this.timeoutMs}ms` : `GitHub request failed: ${error instanceof Error ? error.message : String(error)}`;
+      throw new GitHubError(message, 0, { rateLimited: false });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async apiRequest<T>(path: string, resource: GitHubResource, options: { absolute?: boolean; accept?: string } = {}): Promise<{ data: T; headers: Headers; status: number }> {
+    const url = options.absolute ? path : `${this.apiBase}${path}`;
+    const response = await this.rawFetch(url, { method: 'GET', headers: this.headers(options.accept ?? 'application/vnd.github+json'), resource });
+    if (!response.ok) {
+      const info = parseRateLimitHeaders(response.headers);
+      const rateLimited = (response.status === 403 || response.status === 429) && (info.remaining === 0 || info.retryAfterSec !== null || response.status === 429);
+      const retryAfterMs = info.retryAfterSec ? info.retryAfterSec * 1000 : info.resetAt ? Math.max(0, info.resetAt - Date.now()) : null;
+      let detail = '';
+      try {
+        const body = (await response.json()) as { message?: string };
+        detail = body?.message ? `: ${body.message}` : '';
+      } catch {
+        // ignore non-JSON error bodies
+      }
+      throw new GitHubError(`GitHub API ${response.status}${detail}`, rateLimited ? 429 : response.status, { rateLimited, retryAfterMs });
+    }
+    if (response.status === 204) return { data: null as T, headers: response.headers, status: 204 };
+    const data = (await response.json()) as T;
+    return { data, headers: response.headers, status: response.status };
+  }
+
+  async searchRepositories(query: string, options: { perPage?: number; sort?: 'stars' | 'updated' | 'best-match'; page?: number } = {}): Promise<SearchResultItem[]> {
+    const perPage = Math.max(1, Math.min(options.perPage ?? 30, 50));
+    const sort = options.sort ?? 'stars';
+    const search = new URLSearchParams({ q: query, per_page: String(perPage), page: String((options.page ?? 0) + 1) });
+    if (sort !== 'best-match') {
+      search.set('sort', sort);
+      search.set('order', 'desc');
+    }
+    const result = await this.apiRequest<{ items?: SearchResultItem[] }>(`/search/repositories?${search.toString()}`, 'github_search');
+    return Array.isArray(result.data?.items) ? result.data.items : [];
+  }
+
+  async getRepo(owner: string, name: string): Promise<GitHubRepo> {
+    const result = await this.apiRequest<GitHubRepo>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, 'github_core');
+    return result.data;
+  }
+
+  async getReadme(owner: string, name: string): Promise<ReadmePayload | null> {
+    let result: { data: { path?: string; sha?: string; content?: string; encoding?: string; size?: number } | null };
+    try {
+      result = await this.apiRequest<{ path?: string; sha?: string; content?: string; encoding?: string; size?: number } | null>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/readme`, 'github_core');
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return null;
+      throw error;
+    }
+    const data = result.data;
+    if (!data) return null;
+    let text = '';
+    if (data.content) {
+      const encoded = data.content.replace(/\s+/g, '');
+      if (data.encoding === 'base64' || !data.encoding) {
+        const binary = atob(encoded);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+      } else {
+        text = data.content;
+      }
+    }
+    return { path: data.path ?? null, sha: data.sha ?? null, text, bytes: data.size ?? new TextEncoder().encode(text).length };
+  }
+
+  async getReleases(owner: string, name: string, perPage = 10): Promise<GitHubRelease[]> {
+    try {
+      const result = await this.apiRequest<GitHubRelease[]>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases?per_page=${Math.max(1, Math.min(perPage, 30))}`, 'github_core');
+      return Array.isArray(result.data) ? result.data : [];
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return [];
+      throw error;
+    }
+  }
+
+  async getContributors(owner: string, name: string): Promise<ContributorsPayload> {
+    try {
+      const result = await this.apiRequest<GitHubContributor[]>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contributors?per_page=100&anon=1`, 'github_core');
+      const list = Array.isArray(result.data) ? result.data : [];
+      let count = list.length;
+      const link = result.headers.get('link');
+      const lastMatch = link ? /[?&]page=(\d+)>;\s*rel="last"/.exec(link) : null;
+      if (lastMatch) count = Number(lastMatch[1]) * 100;
+      const top = list
+        .filter((item) => typeof item.login === 'string')
+        .slice(0, 5)
+        .map((item) => ({ login: item.login, contributions: Number(item.contributions ?? 0), avatar_url: item.avatar_url }));
+      return { count, top };
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 204) return { count: 0, top: [] };
+      if (error instanceof GitHubError && error.status === 404) return { count: 0, top: [] };
+      throw error;
+    }
+  }
+
+  async fetchTrendingHtml(since: 'daily' | 'weekly' | 'monthly' = 'daily', language?: string | null): Promise<string> {
+    const search = new URLSearchParams({ since });
+    if (language) search.set('language', language);
+    const response = await this.rawFetch(`${this.webBase}/trending?${search.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'text/html,application/xhtml+xml', 'User-Agent': this.userAgent },
+    });
+    if (!response.ok) throw new GitHubError(`GitHub trending page ${response.status}`, response.status >= 500 ? 503 : response.status);
+    return response.text();
+  }
+
+  async getRepoOgImage(owner: string, name: string): Promise<string | null> {
+    try {
+      const response = await this.rawFetch(`${this.webBase}/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, {
+        method: 'GET',
+        headers: { Accept: 'text/html', 'User-Agent': this.userAgent },
+      });
+      if (!response.ok) return null;
+      const reader = response.body?.getReader();
+      let html = '';
+      if (reader) {
+        const decoder = new TextDecoder();
+        let total = 0;
+        while (total < 300_000) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          html += decoder.decode(value, { stream: true });
+          if (/<meta[^>]+og:image/i.test(html)) break;
+        }
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore cancel errors
+        }
+      } else {
+        html = await response.text();
+      }
+      const match = /<meta[^>]+(?:property|name)=["']og:image["'][^>]*content=["']([^"']+)["']/i.exec(html) ?? /<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']og:image["']/i.exec(html);
+      if (!match) return null;
+      const raw = match[1]!.replace(/&amp;/g, '&');
+      try {
+        const url = new URL(raw, this.webBase);
+        if (url.protocol !== 'https:') return null;
+        return url.toString();
+      } catch {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  async probeImage(url: string): Promise<ImageProbeResult> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(this.timeoutMs, 10_000));
+      try {
+        const response = await this.fetchImpl(url, {
+          method: 'GET',
+          headers: { Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5', 'User-Agent': this.userAgent, Range: 'bytes=0-2047' },
+          redirect: 'follow',
+          signal: controller.signal,
+        });
+        const mime = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+        const contentRange = response.headers.get('content-range');
+        const lengthHeader = response.headers.get('content-length');
+        let bytes: number | null = null;
+        if (contentRange) {
+          const total = /\/(\d+)$/.exec(contentRange);
+          if (total) bytes = Number(total[1]);
+        } else if (lengthHeader && Number.isFinite(Number(lengthHeader))) {
+          bytes = Number(lengthHeader);
+        }
+        try {
+          await response.body?.cancel();
+        } catch {
+          // ignore
+        }
+        if (!response.ok) return { ok: false, status: response.status, mime, bytes, reason: 'http_status' };
+        if (!mime.startsWith('image/')) return { ok: false, status: response.status, mime, bytes, reason: 'not_image' };
+        if (mime === 'image/svg+xml') return { ok: false, status: response.status, mime, bytes, reason: 'svg' };
+        if (bytes !== null && bytes < 4096) return { ok: false, status: response.status, mime, bytes, reason: 'too_small' };
+        return { ok: true, status: response.status, mime, bytes };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (error) {
+      return { ok: false, status: 0, mime: null, bytes: null, reason: error instanceof Error && error.name === 'AbortError' ? 'timeout' : 'network' };
+    }
+  }
+}
+
+export function makeQuotaPersister(save: (resource: string, patch: Partial<QuotaState>) => Promise<void>, get: (resource: string) => Promise<QuotaState | null>, now: () => number = Date.now): GitHubClientOptions['onQuota'] {
+  return async (resource, headers, status) => {
+    const current = await get(resource);
+    const patch = quotaUpdateFromHeaders(resource, headers, status, now(), current);
+    await save(resource, patch);
+  };
+}

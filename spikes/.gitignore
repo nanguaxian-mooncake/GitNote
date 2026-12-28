@@ -1,0 +1,11 @@
+# 仅忽略本地产物
+android-mochi-probe/.gradle/
+android-mochi-probe/.kotlin/
+android-mochi-probe/build/
+android-mochi-probe/**/build/
+android-mochi-probe/local.properties
+worker-probe/.wrangler/
+worker-probe/node_modules/
+worker-probe/.dev.vars
+github-probe/node_modules/
+github-probe/.env

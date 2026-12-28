@@ -1,0 +1,131 @@
+# GitNote
+
+GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用：用更轻松的方式浏览值得关注的开源项目、理解项目能做什么、收藏并持续追踪更新。
+
+当前版本 **0.1.0** · Android 6.0+（minSdk 23）· Kotlin + Jetpack Compose
+
+[下载 APK](https://github.com/wzhdgithub/GitNote/releases/latest) · [许可证 Apache-2.0](LICENSE) · [架构文档](docs/architecture/API-ENTRY-ARCHITECTURE.md)
+
+---
+
+## 界面截图
+
+以下均为 Redmi K20 Pro（Android 14）真机截图。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/01-home-feed.png" width="250" alt="首页推荐信息流"><br><sub>首页 · 推荐信息流</sub></td>
+    <td align="center"><img src="docs/screenshots/02-repo-detail.png" width="250" alt="项目详情页"><br><sub>项目详情与收藏/关注</sub></td>
+    <td align="center"><img src="docs/screenshots/03-discover.png" width="250" alt="发现页分类与榜单"><br><sub>发现 · 分类与热门榜单</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/04-search.png" width="250" alt="搜索项目"><br><sub>搜索 · 关键词查找项目</sub></td>
+    <td align="center"><img src="docs/screenshots/05-bookmarks.png" width="250" alt="收藏页"><br><sub>收藏 · 收藏夹管理</sub></td>
+    <td align="center"><img src="docs/screenshots/06-activity.png" width="250" alt="动态页关注项目"><br><sub>动态 · 关注的项目更新</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/07-profile.png" width="250" alt="我的页面与主题设置"><br><sub>我的 · 统计、主题与隐私</sub></td>
+    <td align="center"><img src="docs/screenshots/08-dark-home.png" width="250" alt="深色模式首页"><br><sub>深色模式</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+---
+
+## 功能特性
+
+### 发现值得关注的开源项目
+
+- **双列瀑布流首页**：卡片式展示项目封面、中文标题与简介、Star 数、编程语言，支持「推荐 / 热门 / 新兴」切换。
+- **兴趣偏好**：首次启动可选择感兴趣的领域（AI、效率工具、开发工具、数据库等），信息流优先展示相关分类，同时保留探索内容。
+- **不感兴趣**：对不想看到的项目可一键隐藏，后续信息流会减少同类内容。
+- **离线缓存**：浏览过的信息流、详情与收藏会缓存到本地，弱网或离线时仍可查看。
+- **刷新与分页**：下拉刷新、滚动加载更多、骨架屏占位与明确的空态/错误重试。
+
+### 看懂一个项目
+
+- **项目详情**：多图轮播、中文标题与简介、Star / Fork / 语言 / 贡献者统计、Star 增长与质量分布、许可证与外部链接（GitHub、README、Releases、官网）。
+- **安全 README**：README 以纯文本方式展示，不执行其中的 HTML 或脚本，只展示可信边界内的内容。
+- **更新与相似项目**：查看项目 Releases、相似项目推荐，关注项目后可跟踪新版本与重要更新。
+- **点赞 / 收藏 / 分享 / 关注**：底部工具栏一键操作；收藏时可保存到默认收藏夹或自定义收藏夹。
+
+### 搜索与筛选
+
+- **防抖搜索**：按项目名、简介、场景或语言搜索，带搜索历史记录。
+- **分类与榜单**：按 AI、Android、iOS、Windows、macOS、Linux、Web、开发工具、音乐、视频、游戏、自动化、效率工具、数据库、网络工具、自托管服务等分类浏览。
+- **组合筛选**：语言、最低 Star、创建时间与排序方式可组合筛选，也可一键清除。
+
+### 收藏与持续追踪
+
+- **收藏夹**：默认收藏夹 + 自定义收藏夹，支持新建、重命名、删除与按收藏夹查看。
+- **动态**：集中查看已关注项目与更新提醒。
+- **我的**：匿名昵称修改、收藏 / 喜欢 / 关注 / 兴趣统计、浏览历史管理、缓存清理与清除全部个人数据。
+
+### 隐私与个性化
+
+- **无需注册**：首次使用自动创建匿名账号，用于同步收藏、喜欢、关注和兴趣偏好。
+- **隐私引导**：首次启动说明数据范围与内容可信边界，可选择「仅浏览，不参与统计」或「同意并继续」。
+- **匿名统计开关**：曝光、点击与停留时长等匿名事件可按需关闭，关闭后立即清空待上报队列。
+- **主题与性能**：系统 / 浅色 / 深色主题、玻璃效果开关、省电图形模式，适配不同设备性能。
+- **数据掌控**：可随时清空本地缓存、浏览历史，或在「我的」中删除全部个人数据（服务端级联删除）。
+
+---
+
+## 下载与安装
+
+1. 打开 [Releases](https://github.com/wzhdgithub/GitNote/releases/latest) 下载最新 `app-release.apk`（当前为 `0.1.0`，`versionCode=1`）。
+2. 允许浏览器/文件管理器安装未知来源应用后安装。
+3. 应用会把项目数据同步到 GitNote 后端服务；当前公共 API 入口为 `https://gitnote.pwapi.cn`。
+
+- 当前 APK 使用内部发布证书签名（SHA-256：`5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）。后续正式版本保持同一签名，才能覆盖升级并保留本地数据。
+- 如从早期内部测试包（`0.2.0-phase2`，版本号 2000）升级，需要先卸载旧测试包；普通用户直接安装 `0.1.0` 即可。
+
+---
+
+## 技术概览
+
+- **Android**：Kotlin、Jetpack Compose、Mochi Compose 设计系统、OkHttp、kotlinx.serialization、Coil、DataStore、SQLite 离线缓存、Android Keystore 会话存储。
+- **后端**：Cloudflare Workers + D1；API Worker 处理 `/v1/*`、匿名认证、内容、收藏、偏好与事件；Engine Worker 负责发现任务、内容加工与 Workers AI 中文整理。
+- **边缘入口**：Cloudflare Pages Functions + Service Binding 固定转发到 API Worker，不复制业务代码、不经过 `workers.dev`；当前通过自定义域 `https://gitnote.pwapi.cn` 提供 HTTPS 入口。
+- **API 协议**：统一响应包络 `{ data, meta }` / `{ error }`，请求体上限 64KB，支持 ETag 缓存与匿名会话 token。
+
+开发与运维文档：
+
+- [API 入口架构、部署、中国网络测试与迁移回滚](docs/architecture/API-ENTRY-ARCHITECTURE.md)
+- [API 入口决策记录 ADR](docs/architecture/ADR-API-ENTRY.md)
+- [后端开发、部署与 API 概览](backend/README.md)
+- [Android 构建、签名、QA 记录与已知限制](android/README.md)
+- [调研与设计资料](research/README.md)
+
+---
+
+## 当前版本说明与已知限制
+
+当前为 **0.1.0 初始公开版本**，核心浏览、搜索、详情、收藏、关注与个人数据管理流程已可用，但仍有以下限制：
+
+- 公共 API 使用免费社区子域 `gitnote.pwapi.cn`（CNAME 到 Cloudflare Pages），无 SLA、可能调整或回收，也不提供备案；`gitnote-api-edge.pages.dev` 作为技术回退入口保留。
+- 中国大陆部分蜂窝网络到 Cloudflare 的 IPv6 路径存在 TLS 重置，应用会回退 IPv4，可能增加请求耗时；`pwdns` 解析修改后如遇旧缓存，需要刷新 DNS 或重连网络。
+- 目前只在 Redmi K20 Pro（Android 14）和临时 Android 15 模拟器做过验证；Android 10~11 低端真机、联通/电信网络、多设备连续运行稳定性与后端长时间稳定性仍待验证。
+- 后端暂未实现公网限流与 Web CORS；当前入口主要服务 Android 客户端。
+- Release 暂未开启代码混淆（后续版本改进）。
+- 项目内容由公开 GitHub 信息与 AI/模板整理生成，仅供发现与参考；具体以项目官方仓库为准。如项目作者希望下架内容，可通过 Issue 联系处理。
+
+---
+
+## 许可证与署名
+
+本项目采用 **Apache License 2.0** 开源，允许修改、再分发与商用，但需要遵守许可证的署名与声明要求：
+
+- 保留 [LICENSE](LICENSE)、[NOTICE](NOTICE) 以及原作者版权与归属信息；
+- 修改后的版本需注明已做变更，不得暗示原作者为你的修改背书；
+- 保留第三方组件的版权、许可证与 NOTICE（应用内「关于 → 开源许可」与依赖清单中提供）。
+
+Copyright 2026 wzhdgithub · [https://github.com/wzhdgithub/GitNote](https://github.com/wzhdgithub/GitNote)
+
+---
+
+## 安全与反馈
+
+- 仓库不包含任何服务端密钥、签名密钥或 `.dev.vars`；请不要在 Issue/PR 中粘贴 Token、密钥或签名文件。
+- 问题反馈与功能建议：请使用 GitHub Issues。
+- 安全问题：请避免公开披露利用细节，先通过 GitHub 私下联系维护者。

@@ -1,0 +1,452 @@
+{
+  "startedAt": "2026-12-27T14:33:36.294Z",
+  "steps": {
+    "rate_limit": {
+      "ok": true,
+      "ms": 143,
+      "rate": {
+        "status": 200,
+        "rateLimit": {
+          "limit": "60",
+          "remaining": "60",
+          "reset": "1798385616",
+          "resource": "core",
+          "retryAfter": null
+        }
+      },
+      "core": {
+        "limit": 60,
+        "remaining": 60,
+        "reset": 1798385616
+      },
+      "search": {
+        "limit": 10,
+        "remaining": 10,
+        "reset": 1798382076
+      }
+    },
+    "search_qualifiers": {
+      "ok": true,
+      "ms": 972,
+      "rate": {
+        "status": 200,
+        "rateLimit": {
+          "limit": "10",
+          "remaining": "9",
+          "reset": "1798382076",
+          "resource": "search",
+          "retryAfter": null
+        }
+      },
+      "query": "stars:>5000 fork:false archived:false language:kotlin created:>2025-01-01 pushed:>=2026-01-01",
+      "totalCount": 33,
+      "incompleteResults": false,
+      "count": 5,
+      "top": [
+        {
+          "full_name": "komi-store/komi-store",
+          "stars": 27260,
+          "forks": 1004,
+          "archived": false,
+          "fork": false,
+          "language": "Kotlin",
+          "created_at": "2025-11-21T13:03:23Z",
+          "pushed_at": "2026-12-27T13:59:32Z",
+          "topics": [
+            "android",
+            "app-store",
+            "compose-multiplatform",
+            "jetpack-compose",
+            "kotlin",
+            "kotlin-multiplatform",
+            "linux",
+            "macos",
+            "privacy",
+            "windows"
+          ],
+          "license": "Apache-2.0",
+          "default_branch": "main"
+        },
+        {
+          "full_name": "Droid-Deck/DroidDeck",
+          "stars": 26105,
+          "forks": 1339,
+          "archived": false,
+          "fork": false,
+          "language": "Kotlin",
+          "created_at": "2026-09-24T15:14:13Z",
+          "pushed_at": "2026-12-27T14:26:33Z",
+          "topics": [],
+          "license": "GPL-3.0",
+          "default_branch": "main"
+        },
+        {
+          "full_name": "google-ai-edge/gallery",
+          "stars": 25913,
+          "forks": 2949,
+          "archived": false,
+          "fork": false,
+          "language": "Kotlin",
+          "created_at": "2025-03-31T17:47:28Z",
+          "pushed_at": "2026-12-23T16:54:36Z",
+          "topics": [],
+          "license": "Apache-2.0",
+          "default_branch": "main"
+        },
+        {
+          "full_name": "pengchujin/aerial-tv",
+          "stars": 15550,
+          "forks": 1341,
+          "archived": false,
+          "fork": false,
+          "language": "Kotlin",
+          "created_at": "2026-10-20T09:13:06Z",
+          "pushed_at": "2026-12-27T04:43:44Z",
+          "topics": [],
+          "license": "MIT",
+          "default_branch": "main"
+        },
+        {
+          "full_name": "shihabal3amri/DiPlay",
+          "stars": 15029,
+          "forks": 1940,
+          "archived": false,
+          "fork": false,
+          "language": "Kotlin",
+          "created_at": "2026-09-24T15:36:38Z",
+          "pushed_at": "2026-12-22T09:01:07Z",
+          "topics": [],
+          "license": "GPL-3.0",
+          "default_branch": "main"
+        }
+      ]
+    },
+    "search_topic": {
+      "ok": true,
+      "ms": 583,
+      "rate": {
+        "status": 200,
+        "rateLimit": {
+          "limit": "10",
+          "remaining": "8",
+          "reset": "1798382076",
+          "resource": "search",
+          "retryAfter": null
+        }
+      },
+      "query": "topic:ai stars:>2000 fork:false archived:false pushed:>=2026-08-01",
+      "totalCount": 858,
+      "incompleteResults": false,
+      "top": [
+        {
+          "full_name": "morluto/rea",
+          "stars": 512321,
+          "topics": [
+            "agent-skills",
+            "ai",
+            "android",
+            "blood",
+            "claude-code",
+            "cli",
+            "cpp",
+            "dsh-plugin",
+            "html",
+            "java",
+            "javascript",
+            "linux",
+            "mcp",
+            "nodejs",
+            "python",
+            "rea",
+            "react",
+            "rust",
+            "touhou",
+            "typescript"
+          ],
+          "archived": false,
+          "fork": false,
+          "pushed_at": "2026-12-27T14:31:47Z"
+        },
+        {
+          "full_name": "openclaw/openclaw",
+          "stars": 396914,
+          "topics": [
+            "ai",
+            "assistant",
+            "crustacean",
+            "molty",
+            "openclaw",
+            "own-your-data",
+            "personal"
+          ],
+          "archived": false,
+          "fork": false,
+          "pushed_at": "2026-12-27T14:30:59Z"
+        },
+        {
+          "full_name": "obra/superpowers",
+          "stars": 344373,
+          "topics": [
+            "ai",
+            "brainstorming",
+            "coding",
+            "obra",
+            "sdlc",
+            "skills",
+            "subagent-driven-development",
+            "superpowers"
+          ],
+          "archived": false,
+          "fork": false,
+          "pushed_at": "2026-12-25T21:18:50Z"
+        }
+      ]
+    },
+    "repo_detail": {
+      "ok": true,
+      "ms": 687,
+      "rate": {
+        "status": 200,
+        "rateLimit": {
+          "limit": "60",
+          "remaining": "59",
+          "reset": "1798385625",
+          "resource": "core",
+          "retryAfter": null
+        }
+      },
+      "full_name": "komi-store/komi-store",
+      "stars": 27260,
+      "forks": 1004,
+      "subscribers": 104,
+      "open_issues": 149,
+      "watchers": 27260,
+      "license": "Apache-2.0",
+      "topics": [
+        "android",
+        "app-store",
+        "compose-multiplatform",
+        "jetpack-compose",
+        "kotlin",
+        "kotlin-multiplatform",
+        "linux",
+        "macos",
+        "privacy",
+        "windows"
+      ],
+      "description": "🩵 A free, open-source app store for developers' releases on GitHub, Codeberg & Forgejo — browse, discover, and install apps with one click. Formerly GitHub Store.",
+      "homepage": "https://www.komistore.app",
+      "default_branch": "main",
+      "created_at": "2025-11-21T13:03:23Z",
+      "updated_at": "2026-12-27T14:29:05Z",
+      "pushed_at": "2026-12-27T13:59:32Z",
+      "archived": false,
+      "has_issues": true,
+      "size_kb": 109333
+    },
+    "readme_images_primary": {
+      "ok": true,
+      "ms": 492,
+      "rate": {
+        "status": 200,
+        "rateLimit": {
+          "limit": "60",
+          "remaining": "58",
+          "reset": "1798385625",
+          "resource": "core",
+          "retryAfter": null
+        }
+      },
+      "path": "README.md",
+      "size_bytes": 8641,
+      "sha": "42f135d970a3dedc6da1bf9687b4368246af1c33",
+      "content_bytes_decoded": 8641,
+      "imageCount": 31,
+      "distinctHosts": [
+        "raw.githubusercontent.com",
+        "api.github-store.org",
+        "m3-markdown-badges.vercel.app",
+        "trendshift.io",
+        "abroad.hellogithub.com",
+        "i.ibb.co",
+        "f-droid.org",
+        "wsrv.nl",
+        "img.shields.io"
+      ],
+      "candidates": [
+        {
+          "kind": "markdown",
+          "alt": "",
+          "url": "media-resources/screenshots/mobile/01.jpg",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/screenshots/mobile/01.jpg",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "markdown",
+          "alt": "",
+          "url": "media-resources/screenshots/mobile/02.jpg",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/screenshots/mobile/02.jpg",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "markdown",
+          "alt": "",
+          "url": "media-resources/screenshots/mobile/03.jpg",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/screenshots/mobile/03.jpg",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "markdown",
+          "alt": "",
+          "url": "media-resources/screenshots/mobile/04.jpg",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/screenshots/mobile/04.jpg",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "markdown",
+          "alt": "",
+          "url": "media-resources/screenshots/mobile/05.jpg",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/screenshots/mobile/05.jpg",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "markdown",
+          "alt": "",
+          "url": "media-resources/screenshots/mobile/06.jpg",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/screenshots/mobile/06.jpg",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "html",
+          "url": "media-resources/app_icon.png",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/app_icon.png",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "html",
+          "url": "media-resources/banner.jpeg",
+          "resolved": "https://raw.githubusercontent.com/komi-store/komi-store/main/media-resources/banner.jpeg",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "html",
+          "url": "https://i.ibb.co/q0mdc4Z/get-it-on-github.png",
+          "resolved": "https://i.ibb.co/q0mdc4Z/get-it-on-github.png",
+          "host": "i.ibb.co",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "html",
+          "url": "https://wsrv.nl/?url=github.com%2Frainxchzed.png%3Fsize%3D400&precrop=true&cx=32&cy=32&cw=336&ch=336&w=220&h=220&fit=cover&mask=circle&mbg=ffffff&maxage=7d",
+          "resolved": "https://wsrv.nl/?url=github.com%2Frainxchzed.png%3Fsize%3D400&precrop=true&cx=32&cy=32&cw=336&ch=336&w=220&h=220&fit=cover&mask=circle&mbg=ffffff&maxage=7d",
+          "host": "wsrv.nl",
+          "looksLikeBadge": false
+        }
+      ],
+      "badgeCount": 14
+    },
+    "readme_images_secondary": {
+      "ok": true,
+      "ms": 543,
+      "rate": {
+        "status": 200,
+        "rateLimit": {
+          "limit": "60",
+          "remaining": "57",
+          "reset": "1798385625",
+          "resource": "core",
+          "retryAfter": null
+        }
+      },
+      "path": "README.md",
+      "size_bytes": 12085,
+      "imageCount": 23,
+      "distinctHosts": [
+        "raw.githubusercontent.com",
+        "img.shields.io",
+        "deepwiki.com",
+        "opencollective.com"
+      ],
+      "candidates": [
+        {
+          "kind": "html",
+          "url": ".github/assets/banner-light.png",
+          "resolved": "https://raw.githubusercontent.com/excalidraw/excalidraw/master/.github/assets/banner-light.png",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        },
+        {
+          "kind": "srcset",
+          "url": ".github/assets/banner-dark.png",
+          "resolved": "https://raw.githubusercontent.com/excalidraw/excalidraw/master/.github/assets/banner-dark.png",
+          "host": "raw.githubusercontent.com",
+          "looksLikeBadge": false
+        }
+      ],
+      "badgeCount": 21
+    },
+    "repo_page_og_image": {
+      "ok": true,
+      "ms": 1699,
+      "status": 200,
+      "htmlBytes": 359934,
+      "ogImage": "https://repository-images.githubusercontent.com/1101281251/4ce7b2de-ca35-4523-8cba-51ebac9e014b",
+      "ogTitle": "GitHub - komi-store/komi-store: 🩵 A free, open-source app store for developers&#39; releases on GitHub, Codeberg &amp; Forgejo — browse, discover, and install apps with one click. Formerly GitHub Store."
+    },
+    "opengraph_asset": {
+      "ok": true,
+      "ms": 732,
+      "url": "https://opengraph.githubassets.com/1/komi-store/komi-store",
+      "status": 200,
+      "contentType": "image/png",
+      "bytes": 70225,
+      "cacheControl": "public, max-age=21600, immutable"
+    },
+    "trending_html": {
+      "ok": true,
+      "ms": 3380,
+      "url": "https://github.com/trending?since=daily",
+      "status": 200,
+      "htmlBytes": 554295,
+      "articleCount": 12,
+      "repos": [
+        "sponsors/explore",
+        "Thysrael/Horizon",
+        "0x0funky/agent-sprite-forge",
+        "Panniantong/Agent-Reach",
+        "sergebulaev/linkedin-skills",
+        "google/or-tools",
+        "opendatalab/MinerU",
+        "google-gemini/demolab",
+        "openai/whisper",
+        "HeyPuter/everything"
+      ],
+      "starsSample": [
+        "20,499",
+        "8,618",
+        "126,021",
+        "7,679",
+        "15,747"
+      ]
+    },
+    "raw_readme_alt": {
+      "ok": true,
+      "ms": 1155,
+      "url": "https://raw.githubusercontent.com/komi-store/komi-store/HEAD/README.md",
+      "status": 200,
+      "contentType": "text/plain; charset=utf-8",
+      "bytes": 8641,
+      "etag": "W/\"0e18bbebee891b188a9e2a140723caa0d26114d597fb4ae6f92206c5d5c6d475\"",
+      "cacheControl": "max-age=300"
+    }
+  },
+  "finishedAt": "2026-12-27T14:33:53.685Z"
+}
