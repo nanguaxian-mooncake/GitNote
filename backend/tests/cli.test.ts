@@ -144,7 +144,7 @@ test('CLI: review workflow, metrics, repos, backup and restore verification', as
     const report = JSON.parse(verifyOut.slice(verifyOut.indexOf('{')));
     assert.deepEqual(report.integrity, ['ok']);
     assert.equal(report.foreign_key_violations, 0);
-    assert.deepEqual(report.migrations, ['0001_init.sql']);
+    assert.deepEqual(report.migrations, ['0001_init.sql', '0002_github_search_cache.sql']);
     assert.ok(report.counts.repositories >= 1);
     assert.ok(report.counts.approved_contents >= 1);
     assert.ok(report.counts.feed_pool >= 1);

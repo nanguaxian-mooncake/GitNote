@@ -44,8 +44,8 @@ D1: gitnote-db (binding DB)  ← 用户、会话、偏好、收藏、内容、�
 
 | 资源 | 名称 / 配置 | 绑定与说明 |
 | --- | --- | --- |
-| API Worker | `gitnote-api`，入口 `backend/apps/api-worker/src/index.ts`，配置 `backend/apps/api-worker/wrangler.jsonc` | D1 binding `DB` -> `gitnote-db`；vars `APP_ENV=production`；secret 名称 `ENGINE_SECRET`（值不记录）；公网 `workers.dev` 地址仅保留，不作为国内生产入口 |
-| Engine Worker | `gitnote-engine`，入口 `backend/apps/engine-worker/src/index.ts`，配置 `backend/apps/engine-worker/wrangler.jsonc` | D1 binding `DB` -> `gitnote-db`；Workers AI binding `AI`；vars `APP_ENV=production`、`TASKS_PER_TICK=2`、`MAX_IMAGES_PER_REPO=3`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`；secret 名称 `ENGINE_SECRET`、`GITHUB_TOKEN`；Cron `*/2 * * * *`、`0 3 * * *`、`0 */6 * * *`、`30 4 * * 1` |
+| API Worker | `gitnote-api`，入口 `backend/apps/api-worker/src/index.ts`，配置 `backend/apps/api-worker/wrangler.jsonc` | D1 binding `DB` -> `gitnote-db`；vars `APP_ENV=production`；secrets 名称 `ENGINE_SECRET`、`GITHUB_TOKEN`（只读，用于 `/v1/search` 实时搜索兜底，值不记录）；公网 `workers.dev` 地址仅保留，不作为国内生产入口 |
+| Engine Worker | `gitnote-engine`，入口 `backend/apps/engine-worker/src/index.ts`，配置 `backend/apps/engine-worker/wrangler.jsonc` | D1 binding `DB` -> `gitnote-db`；Workers AI binding `AI`；vars `APP_ENV=production`、`TASKS_PER_TICK=2`、`MAX_IMAGES_PER_REPO=3`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`、`AUTO_APPROVE_MIN_CONFIDENCE=0.25`；secrets 名称 `ENGINE_SECRET`、`GITHUB_TOKEN`；Cron `*/2 * * * *`、`0 3 * * *`、`0 */6 * * *`、`30 4 * * 1` |
 | D1 | `gitnote-db`，配置文件中的 `database_id` 不变 | 本次部署后核对：30 个仓库、28 条已发布内容、96 条任务记录；D1 数据未重置 |
 | Pages | `gitnote-api-edge`（`https://gitnote-api-edge.pages.dev`；已绑定自定义域 `gitnote.pwapi.cn`），Git Provider：None（Direct Upload） | 配置 `backend/apps/api-edge/wrangler.jsonc`；函数 `backend/apps/api-edge/public/_worker.js`；仅 production 环境；无环境变量、无 secret |
 | KV | 无 | `wrangler kv namespace list` 为空；API/Engine 代码与配置未使用 KV |

@@ -397,7 +397,17 @@ async function cmdServe(dbPath: string, args: ParsedArgs): Promise<void> {
   const port = Math.max(1, Math.min(Math.trunc(Number(flagString(args.flags, 'port') ?? '8787') || 8787), 65535));
   const host = flagString(args.flags, 'host') ?? '127.0.0.1';
   const db = openDb(dbPath);
-  const handler = createApiHandler({ db: asDb(db), env: { APP_ENV: 'local', ENGINE_SECRET: process.env.ENGINE_SECRET } });
+  const handler = createApiHandler({
+    db: asDb(db),
+    env: {
+      APP_ENV: 'local',
+      ENGINE_SECRET: process.env.ENGINE_SECRET,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+      GITHUB_SEARCH_FALLBACK: process.env.GITHUB_SEARCH_FALLBACK,
+      GITHUB_SEARCH_CACHE_TTL_SECONDS: process.env.GITHUB_SEARCH_CACHE_TTL_SECONDS,
+      GITHUB_SEARCH_TIMEOUT_MS: process.env.GITHUB_SEARCH_TIMEOUT_MS,
+    },
+  });
   const server = createServer(async (req, res) => {
     try {
       const url = `http://${req.headers.host ?? `${host}:${port}`}${req.url ?? '/'}`;

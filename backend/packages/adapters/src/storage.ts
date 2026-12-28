@@ -1129,6 +1129,7 @@ export async function runCleanup(db: Db, now: number = nowMs()): Promise<Record<
     db.prepare('DELETE FROM auth_sessions WHERE expires_at < ? OR revoked_at IS NOT NULL').bind(now - 30 * 86_400_000),
     db.prepare('DELETE FROM user_interactions WHERE created_at < ?').bind(now - 90 * 86_400_000),
     db.prepare('DELETE FROM feed_impressions WHERE updated_at < ?').bind(now - 14 * 86_400_000),
+    db.prepare('DELETE FROM github_search_cache WHERE expires_at < ?').bind(now),
   ];
   const results = await db.batch(statements);
   const deleted = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);

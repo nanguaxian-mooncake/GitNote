@@ -36,7 +36,8 @@ import {
   updateCollection,
   updatePreferences,
 } from './api-store.ts';
-import type { AuthContext } from './api-store.ts';
+import type { AuthContext, GitHubSearchFallbackClient } from './api-store.ts';
+import { GitHubClient } from './github.ts';
 import {
   approveContent,
   claimTask,
@@ -63,6 +64,11 @@ const GITHUB_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 export interface ApiEnv {
   APP_ENV?: string;
   ENGINE_SECRET?: string;
+  GITHUB_TOKEN?: string;
+  GITHUB_SEARCH_FALLBACK?: string;
+  GITHUB_SEARCH_CACHE_TTL_SECONDS?: string | number;
+  GITHUB_SEARCH_TIMEOUT_MS?: string | number;
+  github?: GitHubSearchFallbackClient;
   now?: () => number;
 }
 
@@ -93,6 +99,14 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
   const { db } = options;
   const env = options.env ?? {};
   const nowFn = env.now ?? nowMs;
+  const fallbackDisabled = env.GITHUB_SEARCH_FALLBACK === '0' || env.GITHUB_SEARCH_FALLBACK === 'false';
+  const fallbackTimeoutRaw = Number(env.GITHUB_SEARCH_TIMEOUT_MS ?? 6000);
+  const fallbackTimeoutMs = Number.isFinite(fallbackTimeoutRaw) && fallbackTimeoutRaw > 0 ? Math.min(fallbackTimeoutRaw, 15_000) : 6000;
+  const fallbackCacheTtlRaw = Number(env.GITHUB_SEARCH_CACHE_TTL_SECONDS ?? 600);
+  const fallbackCacheTtlMs = Number.isFinite(fallbackCacheTtlRaw) && fallbackCacheTtlRaw > 0 ? Math.max(30_000, Math.min(fallbackCacheTtlRaw * 1000, 3_600_000)) : 600_000;
+  const githubFallback: GitHubSearchFallbackClient | null = fallbackDisabled
+    ? null
+    : env.github ?? (env.GITHUB_TOKEN ? new GitHubClient({ token: env.GITHUB_TOKEN, timeoutMs: fallbackTimeoutMs }) : null);
 
   function makeRequestId(): string {
     return `req_${ulid(nowFn())}`;
@@ -389,8 +403,12 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
             limit: limitParam(url),
           },
           now,
+          { github: githubFallback, cacheTtlMs: fallbackCacheTtlMs },
         );
-        return cachedJson(request, { items: result.items, mode: result.mode }, { cursor: result.cursor, has_more: result.has_more }, requestId, 'public, max-age=300', true);
+        const meta: Record<string, unknown> = { cursor: result.cursor, has_more: result.has_more };
+        if (result.fallback) meta.fallback = result.fallback;
+        if (result.fallback_reason) meta.fallback_reason = result.fallback_reason;
+        return cachedJson(request, { items: result.items, mode: result.mode }, meta, requestId, 'public, max-age=300', true);
       }
 
       // ---- repo detail & sub resources ----

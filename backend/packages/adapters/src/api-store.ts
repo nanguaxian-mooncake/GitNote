@@ -1,11 +1,12 @@
 import type { Db } from './db.ts';
-import type { FeedCard } from '../../domain/src/types.ts';
+import type { FeedCard, SearchResultItem } from '../../domain/src/types.ts';
 import { CATEGORY_BY_SLUG } from '../../domain/src/config.ts';
 
 const MAX_FEED_LIMIT = 50;
 import { decodeCursor, encodeCursor } from '../../domain/src/cursor.ts';
 import { randomToken, sha256Hex, ulid } from '../../domain/src/id.ts';
 import { dayKeyUtc, isoFromMs, nowMs } from '../../domain/src/time.ts';
+import { inferCategorySlug } from '../../engine-core/src/content.ts';
 import { GENERATED_COVER_ASPECT, GENERATED_COVER_HEIGHT, GENERATED_COVER_WIDTH } from '../../engine-core/src/images.ts';
 import { prepareSearchQuery } from '../../engine-core/src/search.ts';
 import type { ContentRow, QualityRow, RepoRow } from './storage.ts';
@@ -632,7 +633,189 @@ export interface SearchQuery {
   limit?: number | null;
 }
 
-export async function searchCards(db: Db, query: SearchQuery, now: number = nowMs()): Promise<{ items: FeedCard[]; cursor: string | null; has_more: boolean; mode: string }> {
+export interface GitHubSearchFallbackClient {
+  searchRepositories(
+    query: string,
+    options?: { perPage?: number; sort?: 'stars' | 'updated' | 'best-match'; page?: number },
+  ): Promise<SearchResultItem[]>;
+}
+
+export interface SearchFallbackOptions {
+  github?: GitHubSearchFallbackClient | null;
+  cacheTtlMs?: number;
+}
+
+export interface SearchResult {
+  items: FeedCard[];
+  cursor: string | null;
+  has_more: boolean;
+  mode: string;
+  fallback?: 'github' | 'cache' | 'error' | null;
+  fallback_reason?: string | null;
+}
+
+interface SlimGithubSearchItem {
+  id: number;
+  full_name: string;
+  name: string;
+  description: string | null;
+  language: string | null;
+  license: { spdx_id: string | null; name: string | null } | null;
+  topics: string[];
+  stargazers_count: number;
+  forks_count: number;
+  pushed_at: string | null;
+}
+
+function slimGithubItem(item: SearchResultItem): SlimGithubSearchItem {
+  return {
+    id: Number(item.id),
+    full_name: item.full_name,
+    name: item.name,
+    description: item.description ?? null,
+    language: item.language ?? null,
+    license: item.license ? { spdx_id: item.license.spdx_id ?? null, name: item.license.name ?? null } : null,
+    topics: Array.isArray(item.topics) ? item.topics.filter((topic): topic is string => typeof topic === 'string') : [],
+    stargazers_count: Number(item.stargazers_count ?? 0),
+    forks_count: Number(item.forks_count ?? 0),
+    pushed_at: item.pushed_at ?? null,
+  };
+}
+
+function cleanGithubText(value: string): string {
+  return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function buildGithubSearchQuery(q: string, query: SearchQuery, now: number): string {
+  const parts = [q.trim()];
+  if (query.language) {
+    const language = cleanGithubText(String(query.language)).replace(/"/g, '').slice(0, 60);
+    if (language) parts.push(`language:${/\s/.test(language) ? `"${language}"` : language}`);
+  }
+  if (query.category) {
+    const category = CATEGORY_BY_SLUG[String(query.category).toLowerCase()];
+    if (category) parts.push(`topic:${category.topics[0] ?? category.slug}`);
+  }
+  const minStars = Number(query.min_stars);
+  if (query.min_stars !== null && query.min_stars !== undefined && Number.isFinite(minStars)) parts.push(`stars:>=${minStars}`);
+  const maxStars = Number(query.max_stars);
+  if (query.max_stars !== null && query.max_stars !== undefined && Number.isFinite(maxStars)) parts.push(`stars:<=${maxStars}`);
+  const createdDays = Number(query.created_days);
+  if (query.created_days !== null && query.created_days !== undefined && Number.isFinite(createdDays) && createdDays > 0) {
+    parts.push(`created:>=${new Date(now - createdDays * 86_400_000).toISOString().slice(0, 10)}`);
+  }
+  if (!/\barchived:/i.test(q)) parts.push('archived:false');
+  return parts.join(' ').slice(0, 256);
+}
+
+function githubItemToCard(item: SlimGithubSearchItem): FeedCard {
+  const topics = item.topics.map((topic) => topic.trim().toLowerCase()).filter(Boolean).slice(0, 10);
+  const categorySlug = inferCategorySlug({ topics, language: item.language });
+  const category = CATEGORY_BY_SLUG[categorySlug];
+  const license = item.license?.spdx_id && item.license.spdx_id !== 'NOASSERTION' ? item.license.spdx_id : null;
+  const repoId = `gh_${item.id}`;
+  const description = cleanGithubText(item.description ?? '').slice(0, 200);
+  const fallbackTagline = `${item.language || '开源'} 项目`;
+  return {
+    repo_id: repoId,
+    full_name: item.full_name,
+    title_zh: cleanGithubText(item.name || item.full_name).slice(0, 60),
+    tagline_zh: (description || fallbackTagline).slice(0, 200),
+    category: category?.nameZh ?? categorySlug,
+    category_slug: categorySlug,
+    language: item.language,
+    stars: Number(item.stargazers_count ?? 0),
+    forks: Number(item.forks_count ?? 0),
+    topics,
+    cover: {
+      image_id: null,
+      url: `/v1/covers/${repoId}.svg`,
+      width: GENERATED_COVER_WIDTH,
+      height: GENERATED_COVER_HEIGHT,
+      aspect_ratio: GENERATED_COVER_ASPECT,
+      storage_mode: 'generated',
+    },
+    images_count: 0,
+    license_spdx: license,
+    repo_pushed_at: item.pushed_at,
+    rank_reason: ['github_live'],
+  };
+}
+
+async function readGithubSearchCache(db: Db, cacheKey: string, now: number): Promise<SlimGithubSearchItem[] | null> {
+  const row = await db
+    .prepare('SELECT items_json, expires_at FROM github_search_cache WHERE cache_key = ?')
+    .bind(cacheKey)
+    .first<{ items_json: string; expires_at: number }>();
+  if (!row) return null;
+  if (row.expires_at <= now) {
+    await db.prepare('DELETE FROM github_search_cache WHERE cache_key = ?').bind(cacheKey).run();
+    return null;
+  }
+  const parsed = parseJson<unknown>(row.items_json, []);
+  if (!Array.isArray(parsed)) return null;
+  return parsed.filter((item): item is SlimGithubSearchItem => {
+    return Boolean(item && typeof item === 'object' && typeof (item as { full_name?: unknown }).full_name === 'string');
+  });
+}
+
+async function writeGithubSearchCache(
+  db: Db,
+  cacheKey: string,
+  queryText: string,
+  page: number,
+  items: SlimGithubSearchItem[],
+  now: number,
+  ttlMs: number,
+): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM github_search_cache WHERE expires_at <= ?').bind(now),
+    db
+      .prepare('INSERT OR REPLACE INTO github_search_cache (cache_key, query_text, page, items_json, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(cacheKey, queryText.slice(0, 300), page, JSON.stringify(items), now + ttlMs, now),
+  ]);
+}
+
+async function fetchGithubFallbackPage(
+  db: Db,
+  github: GitHubSearchFallbackClient,
+  cacheKey: string,
+  githubQuery: string,
+  sort: 'stars' | 'updated' | 'best-match',
+  page: number,
+  perPage: number,
+  now: number,
+  ttlMs: number,
+): Promise<{ items: SlimGithubSearchItem[]; source: 'github' | 'cache' }> {
+  const cached = await readGithubSearchCache(db, cacheKey, now);
+  if (cached) return { items: cached, source: 'cache' };
+  const fetched = await github.searchRepositories(githubQuery, { perPage, page: page - 1, sort });
+  const items = fetched.map(slimGithubItem);
+  await writeGithubSearchCache(db, cacheKey, githubQuery, page, items, now, ttlMs);
+  return { items, source: 'github' };
+}
+
+async function existingRepositoryNames(db: Db, names: string[]): Promise<Set<string>> {
+  const unique = [...new Set(names.map((name) => name.toLowerCase()))];
+  const found = new Set<string>();
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50);
+    if (chunk.length === 0) continue;
+    const rows = await db
+      .prepare(`SELECT full_name_lower FROM repositories WHERE full_name_lower IN (${chunk.map(() => '?').join(',')})`)
+      .bind(...chunk)
+      .all<{ full_name_lower: string }>();
+    for (const row of rows.results) found.add(row.full_name_lower);
+  }
+  return found;
+}
+
+export async function searchCards(
+  db: Db,
+  query: SearchQuery,
+  now: number = nowMs(),
+  options: SearchFallbackOptions = {},
+): Promise<SearchResult> {
   const q = (query.q ?? '').trim();
   if (!q) throw new ApiError('INVALID_REQUEST', '搜索关键词 q 不能为空', 400);
   if (q.length > 100) throw new ApiError('INVALID_REQUEST', '搜索关键词不能超过 100 个字符', 400);
@@ -640,12 +823,14 @@ export async function searchCards(db: Db, query: SearchQuery, now: number = nowM
   if (!['relevance', 'stars', 'updated'].includes(sort)) throw new ApiError('INVALID_REQUEST', 'sort 仅支持 relevance/stars/updated', 400);
   const limit = Math.max(1, Math.min(Number(query.limit ?? 20) || 20, MAX_FEED_LIMIT));
   const prepared = prepareSearchQuery(q);
-  if (prepared.mode === 'none') return { items: [], cursor: null, has_more: false, mode: 'none' };
   const signature = `search|${q}|${query.category ?? ''}|${query.language ?? ''}|${query.min_stars ?? ''}|${query.max_stars ?? ''}|${query.created_days ?? ''}|${sort}`;
   const decoded = decodeCursor(query.cursor);
   if (query.cursor && !decoded) throw new ApiError('INVALID_REQUEST', 'cursor 无效', 400);
   if (decoded && decoded.k !== signature) throw new ApiError('INVALID_REQUEST', 'cursor 与当前搜索条件不匹配', 400);
   const offset = decoded?.o ?? 0;
+  const cursorGithubPage = typeof decoded?.gp === 'number' && Number.isFinite(decoded.gp) ? Math.trunc(decoded.gp) : 0;
+  let nextGithubPage = cursorGithubPage < 0 ? -1 : cursorGithubPage;
+  const githubPerPage = typeof decoded?.pp === 'number' && decoded.pp > 0 ? Math.min(Math.trunc(decoded.pp), MAX_FEED_LIMIT) : limit;
   const filters: string[] = [];
   const filterParams: unknown[] = [];
   if (query.category) {
@@ -669,7 +854,7 @@ export async function searchCards(db: Db, query: SearchQuery, now: number = nowM
     filterParams.push(now - Number(query.created_days) * 86_400_000);
   }
   const filterSql = filters.length > 0 ? ` AND ${filters.join(' AND ')}` : '';
-  let rows: (CardRow & { language: string | null })[];
+  let rows: (CardRow & { language: string | null })[] = [];
   if (prepared.mode === 'fts' && prepared.ftsExpr) {
     const order =
       sort === 'stars'
@@ -710,13 +895,97 @@ export async function searchCards(db: Db, query: SearchQuery, now: number = nowM
       .bind(pattern, pattern, pattern, pattern, ...filterParams, limit + 1, offset)
       .all<CardRow & { language: string | null }>();
     rows = result.results;
-  } else {
-    return { items: [], cursor: null, has_more: false, mode: prepared.mode };
   }
-  const hasMore = rows.length > limit;
-  const items = rows.slice(0, limit).map((row) => cardRowWithLanguage(row, now));
-  const nextCursor = hasMore ? encodeCursor({ v: 1, o: offset + limit, k: signature }) : null;
-  return { items, cursor: nextCursor, has_more: hasMore, mode: prepared.mode };
+  const localHasMore = rows.length > limit;
+  const localRows = rows.slice(0, limit);
+  const localItems = localRows.map((row) => cardRowWithLanguage(row, now));
+  const localFullNames = new Set(localRows.map((row) => row.full_name.toLowerCase()));
+  if (localHasMore) {
+    const nextCursor = encodeCursor({ v: 1, o: offset + limit, k: signature, gp: nextGithubPage, pp: githubPerPage });
+    return { items: localItems, cursor: nextCursor, has_more: true, mode: prepared.mode, fallback: null };
+  }
+
+  const github = options.github ?? null;
+  const cacheTtlMs = Math.max(30_000, Math.min(Number(options.cacheTtlMs ?? 600_000) || 600_000, 3_600_000));
+  let remaining = limit - localItems.length;
+  const collected: FeedCard[] = [];
+  const collectedFullNames = new Set<string>();
+  let fallback: 'github' | 'cache' | 'error' | null = null;
+  let fallbackReason: string | null = null;
+  let githubAttempted = false;
+
+  if (remaining > 0 && github && nextGithubPage !== -1) {
+    const githubSort: 'stars' | 'updated' | 'best-match' = sort === 'stars' ? 'stars' : sort === 'updated' ? 'updated' : 'best-match';
+    const githubQuery = buildGithubSearchQuery(q, query, now);
+    const maxPage = Math.max(1, Math.min(50, Math.floor(1000 / githubPerPage)));
+    let page = nextGithubPage > 0 ? nextGithubPage : 1;
+    let attempts = 0;
+    try {
+      while (remaining > 0 && page <= maxPage && attempts < 2) {
+        attempts++;
+        githubAttempted = true;
+        const cacheKey = await sha256Hex(`github-search:v1|${githubSort}|${githubPerPage}|${page}|${githubQuery.toLowerCase()}`);
+        const fetched = await fetchGithubFallbackPage(db, github, cacheKey, githubQuery, githubSort, page, githubPerPage, now, cacheTtlMs);
+        if (fetched.source === 'github' || fallback === null) fallback = fetched.source;
+        const existingNames = await existingRepositoryNames(db, fetched.items.map((item) => item.full_name));
+        for (const item of fetched.items) {
+          const lower = item.full_name.toLowerCase();
+          if (localFullNames.has(lower) || collectedFullNames.has(lower) || existingNames.has(lower)) continue;
+          collected.push(githubItemToCard(item));
+          collectedFullNames.add(lower);
+          remaining--;
+          if (remaining <= 0) break;
+        }
+        const rawFull = fetched.items.length >= githubPerPage;
+        if (!rawFull) {
+          nextGithubPage = -1;
+          break;
+        }
+        page++;
+        if (collected.length > 0) {
+          nextGithubPage = page;
+          break;
+        }
+        nextGithubPage = page;
+      }
+      if (page > maxPage) nextGithubPage = -1;
+    } catch (error) {
+      fallback = 'error';
+      fallbackReason = error instanceof Error ? error.message.slice(0, 160) : 'github_search_failed';
+      nextGithubPage = -1;
+    }
+  }
+
+  const items = [...localItems, ...collected];
+  const maxPage = Math.max(1, Math.min(50, Math.floor(1000 / githubPerPage)));
+  let hasMore = false;
+  if (nextGithubPage > 0 && nextGithubPage <= maxPage) {
+    hasMore = true;
+  } else if (nextGithubPage === 0 && github && !fallbackReason && localItems.length === limit && !localHasMore) {
+    hasMore = true;
+  }
+  let nextCursor: string | null = null;
+  if (hasMore) {
+    nextCursor = encodeCursor({
+      v: 1,
+      o: offset + localItems.length,
+      k: signature,
+      gp: nextGithubPage,
+      pp: githubPerPage,
+    });
+  }
+  let mode: string = prepared.mode;
+  if (githubAttempted || collected.length > 0) {
+    mode = localItems.length === 0 ? 'github' : `${prepared.mode}+github`;
+  }
+  return {
+    items,
+    cursor: nextCursor,
+    has_more: hasMore,
+    mode,
+    fallback,
+    fallback_reason: fallbackReason,
+  };
 }
 
 export interface BrowseQuery {

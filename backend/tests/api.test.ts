@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApiHandler } from '../packages/adapters/src/http-app.ts';
+import { GitHubError } from '../packages/adapters/src/github.ts';
+import type { SearchResultItem } from '../packages/domain/src/types.ts';
 import { enqueueManualRepo, getLatestQualityScore, getRepositoryByFullName } from '../packages/adapters/src/storage.ts';
 import { processTasks } from '../packages/adapters/src/pipeline.ts';
 import { sha256Hex } from '../packages/domain/src/id.ts';
@@ -429,6 +431,147 @@ test('API: search supports Chinese bigram FTS, single-char LIKE fallback, filter
   assert.equal((await call(handler, '/v1/search?q=cli&min_stars=abc')).status, 400);
   assert.equal((await call(handler, '/v1/search?q=cli&sort=weird')).status, 400);
   assert.equal((await call(handler, '/v1/search?q=cli&cursor=bad')).status, 400);
+});
+
+function githubSearchItem(id: number, fullName: string, overrides: Partial<SearchResultItem> = {}): SearchResultItem {
+  const [owner, name] = fullName.split('/') as [string, string];
+  return {
+    id,
+    full_name: fullName,
+    name,
+    owner: { login: owner },
+    html_url: `https://github.com/${fullName}`,
+    description: `${name} realtime GitHub project`,
+    homepage: null,
+    language: 'Zig',
+    license: { spdx_id: 'MIT', name: 'MIT License' },
+    topics: ['zig', 'cli'],
+    default_branch: 'main',
+    stargazers_count: 1200,
+    forks_count: 50,
+    open_issues_count: 5,
+    archived: false,
+    fork: false,
+    is_template: false,
+    created_at: '2025-06-01T00:00:00Z',
+    updated_at: '2026-12-20T00:00:00Z',
+    pushed_at: '2026-12-20T00:00:00Z',
+    ...overrides,
+  };
+}
+
+test('API: search falls back to live GitHub results with cache, pagination, dedupe, and filters', async () => {
+  const { db, ids } = await seedPublished();
+  const calls: { query: string; options: Record<string, unknown> }[] = [];
+  const github = {
+    async searchRepositories(query: string, options: Record<string, unknown> = {}) {
+      calls.push({ query, options });
+      const page = Number(options.page ?? 0);
+      if (query.startsWith('zig-lang')) {
+        if (page === 0) return [githubSearchItem(999, 'acme/notely'), githubSearchItem(201, 'acme/zig-a', { stargazers_count: 4321, topics: ['zig', 'database'], description: '  Zig   database tool  ' })];
+        if (page === 1) return [githubSearchItem(202, 'acme/zig-b')];
+        return [];
+      }
+      if (query.startsWith('cli')) {
+        if (page === 0) return [githubSearchItem(210, 'acme/cli-kit'), githubSearchItem(211, 'acme/fallback-1'), githubSearchItem(212, 'acme/fallback-2')];
+        if (page === 1) return [githubSearchItem(213, 'acme/fallback-3')];
+        return [];
+      }
+      return [];
+    },
+  };
+  const handler = createApiHandler({ db, env: { APP_ENV: 'test', github, now: () => FIXED_NOW } });
+
+  const first = await call(handler, '/v1/search?q=zig-lang&limit=2');
+  assert.equal(first.status, 200, first.text);
+  assert.equal(first.body?.data.mode, 'github');
+  assert.equal(first.body?.meta.fallback, 'github');
+  assert.equal(first.body?.meta.has_more, true);
+  assert.equal(first.body?.data.items.length, 1);
+  const fallbackCard = first.body!.data.items[0];
+  assert.equal(fallbackCard.repo_id, 'gh_201');
+  assert.equal(fallbackCard.full_name, 'acme/zig-a');
+  assert.equal(fallbackCard.title_zh, 'zig-a');
+  assert.equal(fallbackCard.tagline_zh, 'Zig database tool');
+  assert.equal(fallbackCard.language, 'Zig');
+  assert.equal(fallbackCard.stars, 4321);
+  assert.equal(fallbackCard.cover.storage_mode, 'generated');
+  assert.deepEqual(fallbackCard.rank_reason, ['github_live']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.query, 'zig-lang archived:false');
+  assert.deepEqual(calls[0]!.options, { perPage: 2, page: 0, sort: 'best-match' });
+
+  const second = await call(handler, `/v1/search?q=zig-lang&limit=2&cursor=${first.body!.meta.cursor}`);
+  assert.equal(second.status, 200, second.text);
+  assert.equal(second.body?.data.mode, 'github');
+  assert.deepEqual(second.body?.data.items.map((item: { repo_id: string }) => item.repo_id), ['gh_202']);
+  assert.equal(second.body?.meta.has_more, false);
+  assert.equal(second.body?.meta.fallback, 'github');
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1]!.options, { perPage: 2, page: 1, sort: 'best-match' });
+
+  const cached = await call(handler, '/v1/search?q=zig-lang&limit=2');
+  assert.equal(cached.status, 200);
+  assert.equal(cached.body?.meta.fallback, 'cache');
+  assert.equal(cached.body?.data.items[0].repo_id, 'gh_201');
+  assert.equal(calls.length, 2);
+
+  const filtered = await call(handler, '/v1/search?q=zig-filter&language=Zig&category=developer-tools&min_stars=100&max_stars=9000&created_days=30&sort=stars&limit=5');
+  assert.equal(filtered.status, 200, filtered.text);
+  assert.equal(filtered.body?.data.items.length, 0);
+  assert.equal(filtered.body?.meta.has_more, false);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2]!.query, 'zig-filter language:Zig topic:developer-tools stars:>=100 stars:<=9000 created:>=2026-11-28 archived:false');
+  assert.deepEqual(calls[2]!.options, { perPage: 5, page: 0, sort: 'stars' });
+
+  const hybrid = await call(handler, '/v1/search?q=cli&limit=3');
+  assert.equal(hybrid.status, 200, hybrid.text);
+  assert.equal(hybrid.body?.data.mode, 'fts+github');
+  assert.equal(hybrid.body?.meta.fallback, 'github');
+  assert.equal(hybrid.body?.meta.has_more, true);
+  const hybridIds = hybrid.body!.data.items.map((item: { repo_id: string }) => item.repo_id);
+  assert.equal(hybridIds.length, 3);
+  assert.equal(hybridIds[0], ids.cli);
+  assert.ok(hybridIds.includes('gh_211') && hybridIds.includes('gh_212'));
+  assert.ok(!hybridIds.includes('gh_210'));
+  assert.ok(!hybridIds.includes('gh_999'));
+
+  const hybridNext = await call(handler, `/v1/search?q=cli&limit=3&cursor=${hybrid.body!.meta.cursor}`);
+  assert.equal(hybridNext.status, 200, hybridNext.text);
+  assert.deepEqual(hybridNext.body?.data.items.map((item: { repo_id: string }) => item.repo_id), ['gh_213']);
+  assert.equal(hybridNext.body?.meta.has_more, false);
+});
+
+test('API: search fallback degrades gracefully on GitHub errors and can be disabled', async () => {
+  const { db } = await seedPublished();
+  let calls = 0;
+  const failingGithub = {
+    async searchRepositories(): Promise<SearchResultItem[]> {
+      calls++;
+      throw new GitHubError('GitHub API 429: rate limit exceeded', 429, { rateLimited: true, retryAfterMs: 60_000 });
+    },
+  };
+  const handler = createApiHandler({ db, env: { APP_ENV: 'test', github: failingGithub, now: () => FIXED_NOW } });
+  const degraded = await call(handler, '/v1/search?q=unmatched-term');
+  assert.equal(degraded.status, 200, degraded.text);
+  assert.equal(degraded.body?.data.items.length, 0);
+  assert.equal(degraded.body?.meta.fallback, 'error');
+  assert.match(degraded.body?.meta.fallback_reason, /GitHub API 429/);
+  assert.equal(degraded.body?.meta.has_more, false);
+  assert.equal(calls, 1);
+
+  const localOnError = await call(handler, '/v1/search?q=cli');
+  assert.equal(localOnError.status, 200);
+  assert.equal(localOnError.body?.data.items.length, 1);
+  assert.equal(localOnError.body?.meta.fallback, 'error');
+  assert.equal(localOnError.body?.data.items[0].full_name, 'acme/cli-kit');
+
+  const disabledHandler = createApiHandler({ db, env: { APP_ENV: 'test', GITHUB_SEARCH_FALLBACK: '0', github: failingGithub, now: () => FIXED_NOW } });
+  const disabled = await call(disabledHandler, '/v1/search?q=unmatched-other');
+  assert.equal(disabled.status, 200);
+  assert.equal(disabled.body?.data.items.length, 0);
+  assert.equal(disabled.body?.meta.fallback, undefined);
+  assert.equal(calls, 2);
 });
 
 test('API: bookmark collections, bookmarks, likes/follows, and strict user isolation', async () => {

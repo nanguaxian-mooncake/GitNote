@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { applyMigrations } from '../packages/adapters/src/migrations.ts';
 import { NodeSqliteD1 } from '../packages/adapters/src/node-sqlite.ts';
@@ -13,8 +13,12 @@ export const FIXED_NOW = Date.UTC(2026, 11, 28, 3, 0, 0);
 
 export async function setupDb(now: number = FIXED_NOW): Promise<NodeSqliteD1> {
   const db = new NodeSqliteD1(':memory:');
-  const sql = readFileSync(resolve(import.meta.dirname, '../migrations/0001_init.sql'), 'utf8');
-  await applyMigrations(db, [{ name: '0001_init.sql', sql }]);
+  const dir = resolve(import.meta.dirname, '../migrations');
+  const migrations = readdirSync(dir)
+    .filter((file) => file.endsWith('.sql'))
+    .sort()
+    .map((file) => ({ name: file, sql: readFileSync(resolve(dir, file), 'utf8') }));
+  await applyMigrations(db, migrations);
   await seedConfig(db, now);
   return db;
 }
