@@ -57,6 +57,7 @@ class UpdateViewModel(
 
     private var downloadedFile: File? = null
     private var cancelRequested = false
+    private var permissionSettingsOpened = false
 
     fun autoCheck() {
         viewModelScope.launch {
@@ -82,9 +83,30 @@ class UpdateViewModel(
         if (current.forceUpdate) return
         if (current.phase == UpdatePhase.DOWNLOADING || current.phase == UpdatePhase.VERIFYING) return
         _state.update { it.copy(dialogVisible = false) }
-        val info = current.info
-        if (info != null && UpdateVersion.isNewer(BuildConfig.VERSION_CODE.toLong(), info.latestVersionCode)) {
+        val info = current.info ?: return
+        if (current.phase == UpdatePhase.READY || current.phase == UpdatePhase.NEED_PERMISSION || current.phase == UpdatePhase.INSTALLING) return
+        if (UpdateVersion.isNewer(BuildConfig.VERSION_CODE.toLong(), info.latestVersionCode)) {
             viewModelScope.launch { runCatching { settingsStore.setIgnoredUpdateVersionCode(info.latestVersionCode) } }
+        }
+    }
+
+    fun onAppResumed() {
+        if (!permissionSettingsOpened) return
+        permissionSettingsOpened = false
+        val current = _state.value
+        val info = current.info ?: return
+        if (!UpdateVersion.isNewer(BuildConfig.VERSION_CODE.toLong(), info.latestVersionCode)) return
+        when (current.phase) {
+            UpdatePhase.NEED_PERMISSION -> {
+                val file = downloadedFile
+                if (file != null && file.exists() && updateManager.canInstallPackages()) {
+                    installUpdate()
+                } else {
+                    _state.update { it.copy(dialogVisible = true) }
+                }
+            }
+            UpdatePhase.INSTALLING -> _state.update { it.copy(dialogVisible = true) }
+            else -> Unit
         }
     }
 
@@ -178,10 +200,12 @@ class UpdateViewModel(
         }
         when (val outcome = updateManager.installDownloadedApk(file)) {
             InstallOutcome.Started -> {
+                permissionSettingsOpened = false
                 _state.update { it.copy(phase = UpdatePhase.INSTALLING, dialogVisible = true, error = "") }
             }
             InstallOutcome.NeedsPermission -> {
                 val opened = updateManager.openInstallPermissionSettings()
+                permissionSettingsOpened = opened
                 _state.update {
                     it.copy(
                         phase = UpdatePhase.NEED_PERMISSION,
@@ -196,6 +220,7 @@ class UpdateViewModel(
                 _messages.tryEmit("请允许 GitNote 安装未知应用")
             }
             is InstallOutcome.Failed -> {
+                permissionSettingsOpened = false
                 _state.update { it.copy(phase = UpdatePhase.FAILED, error = outcome.message) }
             }
         }

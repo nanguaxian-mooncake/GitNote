@@ -26,6 +26,7 @@ import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.MochiDialogDismissReason
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.theme.MochiTheme
@@ -62,11 +63,13 @@ fun UpdateDialog(
     }
 
     MochiDialog(
-        visible = true,
-        onDismissRequest = onDismiss,
-        title = title,
+        true,
+        title,
+        actions,
+        { reason: MochiDialogDismissReason ->
+            if (reason != MochiDialogDismissReason.Action) onDismiss()
+        },
         message = message,
-        actions = actions,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             when (state.phase) {

@@ -184,11 +184,13 @@ class AppUpdateManager(
         }
     }
 
+    fun canInstallPackages(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || appContext.packageManager.canRequestPackageInstalls()
+    }
+
     fun installDownloadedApk(file: File): InstallOutcome {
         if (!file.exists()) return InstallOutcome.Failed("安装包不存在，请重新下载")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
-            return InstallOutcome.NeedsPermission
-        }
+        if (!canInstallPackages()) return InstallOutcome.NeedsPermission
         return try {
             val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {

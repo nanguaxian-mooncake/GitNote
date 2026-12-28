@@ -13,8 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.gitnote.app.core.common.ExternalLinks
@@ -117,6 +119,9 @@ private fun MainRoot(tabState: ui.feice.mochi.navigation.MochiTabScaffoldState) 
     val updateState by updateVm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         updateVm.autoCheck()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        updateVm.onAppResumed()
     }
     LaunchedEffect(Unit) {
         updateVm.messages.collect { message -> toast.show(message) }
