@@ -4,6 +4,7 @@ import com.gitnote.app.BuildConfig
 import com.gitnote.app.core.datastore.SettingsStore
 import com.gitnote.app.core.datastore.TokenStore
 import com.gitnote.app.core.model.ApiErrorBody
+import com.gitnote.app.core.model.AppUpdateDto
 import com.gitnote.app.core.model.AuthData
 import com.gitnote.app.core.model.AuthRequest
 import com.gitnote.app.core.model.BookmarkPut
@@ -372,6 +373,12 @@ class ApiClient(
             is ApiResult.Failure -> result
             is ApiResult.Success -> ApiResult.Success(result.value.items)
         }
+    }
+
+    // ---- app update ----
+
+    suspend fun latestAppUpdate(): ApiResult<AppUpdateDto> {
+        return request(AppUpdateDto.serializer(), "GET", "/v1/app/version", authenticated = false)
     }
 
     // ---- feedback ----

@@ -15,6 +15,8 @@ interface Env {
   README_TRANSLATE_DAILY_LIMIT?: string;
   README_TRANSLATE_MAX_CHARS?: string;
   README_TRANSLATE_CHUNKS?: string;
+  APP_UPDATE_REPO?: string;
+  APP_UPDATE_CACHE_SECONDS?: string;
 }
 
 export default {
@@ -34,6 +36,8 @@ export default {
         README_TRANSLATE_DAILY_LIMIT: env.README_TRANSLATE_DAILY_LIMIT,
         README_TRANSLATE_MAX_CHARS: env.README_TRANSLATE_MAX_CHARS,
         README_TRANSLATE_CHUNKS: env.README_TRANSLATE_CHUNKS,
+        APP_UPDATE_REPO: env.APP_UPDATE_REPO,
+        APP_UPDATE_CACHE_SECONDS: env.APP_UPDATE_CACHE_SECONDS,
       },
     });
     return handler(request);

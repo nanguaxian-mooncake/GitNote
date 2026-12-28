@@ -1,15 +1,15 @@
-# GitNote Android（0.1.0，Phase 2 MVP）
+# GitNote Android（0.2.0）
 
 GitNote 的 Android 客户端：Kotlin + Jetpack Compose + Mochi Compose 0.8.1。首次启动自动匿名注册，无需登录即可浏览「推荐 → 发现 → 详情 → 收藏 / 动态 / 我的」。
 
-> 状态日期：2026-12-28。本目录为 Phase 2 新增代码；未改动 `../research/` 与 `../backend/` 既有设计文档（仅在 `research/DEVELOPMENT_ROADMAP.md` 与 `research/README.md` 追加执行进度，并在 `../backend/` 补充 Phase 2 所需的行为上报接口与本地测试）。API 入口集中配置与迁移说明见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。2026-12-28 追加 UI/README 优化轮次：详情与首页布局修复、README Markdown 渲染/原生中文优先/AI 翻译语言切换、交互状态一致性修复。
+> 状态日期：2026-12-28。本目录为 Phase 2 新增代码；未改动 `../research/` 与 `../backend/` 既有设计文档（仅在 `research/DEVELOPMENT_ROADMAP.md` 与 `research/README.md` 追加执行进度，并在 `../backend/` 补充 Phase 2 所需的行为上报接口与本地测试）。API 入口集中配置与迁移说明见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。2026-12-28 追加 UI/README 优化轮次：详情与首页布局修复、README Markdown 渲染/原生中文优先/AI 翻译语言切换、交互状态一致性修复。2026-12-28 0.2.0 轮次：新增应用内更新（检查版本、代理下载、SHA-256/签名/版本校验、FileProvider 调起系统安装器、浏览器兜底）。
 
 ## 1. 已验证与待验证
 
 **已验证（本机，2026-12-28；Android 15 / API 35 无窗口模拟器 `GitNotePhase2Qa`，软件渲染，本地 QA API `http://127.0.0.1:8787` + 临时种子 24 个演示项目）**
 
-- 构建：`./gradlew assembleDebug` 成功（`./gradlew --version` 确认 Gradle 9.6.1 / Kotlin 2.3.21 / JDK 21.0.10）；`./gradlew testDebugUnitTest` 通过（`TextFormatTest` 与 `MarkdownParserTest`，2026-12-28 UI/README 优化轮次后共 16 项，覆盖数字/日期/标题格式化与 Markdown 块/行内/表格/任务列表/HTML 清洗/URL 解析/徽章过滤）。
-- Release 构建与签名（2026-12-28 更新）：现有内部发布密钥库 `keystore/gitnote-release.jks`（RSA 3072、PKCS12、有效期 10000 天、DN `CN=GitNote, OU=Internal, O=GitNote`）保持不变，密码等保存在被忽略的 `keystore.properties`；**请妥善保管这两个文件，禁止重新生成 JKS**（丢失后无法覆盖升级已安装的正式包）。已使用集中配置的生产入口 `https://gitnote.pwapi.cn` 重新构建 0.1.0 正式版本 `app/build/outputs/apk/release/app-release.apk`（`versionName=0.1.0`、`versionCode=1`，约 12MB，V1+V2 签名，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）；**2026-12-28 UI/README 优化轮次**重新构建后的 APK SHA-256 为 `ba47dd7b9c0ac09d8e75c4f940dde370299cc176ddcd8ad329eccd17197bc8e5`（此前初始 0.1.0 构建 SHA-256 `b1ae8c4ef0c66442fbb7eebda6b5cade7b21dcf2908cc08c460c002fc65d4492`，优化前备份为 `rollback/app-release-0.1.0-ui-readme-20261228.apk` 与 `rollback/gitnote-release-0.1.0-readme-ui-round2.apk`；GitHub Release 上的 APK 是否已替换以 Release 页面为准）。`ALLOW_API_BASE_OVERRIDE=false`，Release 不能运行时改 API 地址；DEX 仅含 `https://gitnote.pwapi.cn`，无 `pages.dev`/开发地址/密钥。应用图标已采用 GitHub 风格 04（黑白猫脸徽章，`src/main/res/mipmap-*` + `mipmap-anydpi-v26` 自适应图标），真机应用信息页已确认显示。此前内部测试版本 `0.2.0-phase2(2000)`（APK SHA-256 `f56943881afbacce9311f4a719de7ee5e13dd5b1b984b6313f004c371a71dd44`）已备份到本地被忽略目录 `rollback/gitnote-release-0.2.0-phase2-pre-0.1.0.apk`。旧 debug 与占位地址 release 包同样保留在 `rollback/`（详见第 3 节与架构文档回滚章节）。旧内部包 `versionCode=2000` 高于 `0.1.0` 的 `1`，不能直接覆盖安装；真机上的旧测试包已卸载并安装 0.1.0（同签名）。
+- 构建：`./gradlew assembleDebug` 成功（`./gradlew --version` 确认 Gradle 9.6.1 / Kotlin 2.3.21 / JDK 21.0.10）；`./gradlew testDebugUnitTest` 通过（`TextFormatTest` 8 项 + `MarkdownParserTest` 8 项 + `UpdateVersionTest` 4 项，共 20 项，覆盖数字/日期/标题格式化、Markdown 解析与更新版本号/强制更新/SHA-256/进度格式化）。
+- Release 构建与签名（2026-12-28 0.2.0 更新）：现有内部发布密钥库 `keystore/gitnote-release.jks`（RSA 3072、PKCS12、有效期 10000 天、DN `CN=GitNote, OU=Internal, O=GitNote`）保持不变，密码等保存在被忽略的 `keystore.properties`；**请妥善保管这两个文件，禁止重新生成 JKS**（丢失后无法覆盖升级已安装的正式包）。当前正式版本为 **0.2.0（`versionCode=2`）** `app/build/outputs/apk/release/app-release.apk`（12,317,653 字节，V1+V2 签名，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43` 不变，APK SHA-256 `488d96f51c87b5c00372227d1ea0e9873c771521f44cbf43b84793e064da7171`）。此前 0.1.0 构建（初始版 `b1ae8c4e...`、UI/README 优化版 `ba47dd7b...`）保留在本地 `rollback/`，用于同签名回退/对照。`ALLOW_API_BASE_OVERRIDE=false`，Release 不能运行时改 API 地址；DEX 仅含 `https://gitnote.pwapi.cn`，无 `pages.dev`/开发地址/密钥。应用图标已采用 GitHub 风格 04（黑白猫脸徽章，`src/main/res/mipmap-*` + `mipmap-anydpi-v26` 自适应图标）。此前内部测试版本 `0.2.0-phase2(2000)`（APK SHA-256 `f56943881afbacce9311f4a719de7ee5e13dd5b1b984b6313f004c371a71dd44`）已备份到本地被忽略目录 `rollback/gitnote-release-0.2.0-phase2-pre-0.1.0.apk`，版本号高于 0.2.0 的 2，仅用于内部回退，不能覆盖安装。
 - Release 真机验证（2026-12-28，Redmi K20 Pro，中国移动 LTE + 后续 Wi-Fi `S-GDPI`）：卸载旧 debug 包后安装签名 Release；冷启动 `am start -W TotalTime=485ms`；匿名登录/会话创建成功（D1 新增用户/会话）；完成隐私引导并选择 4 个兴趣（D1 `user_preferences`/`user_interests` 同步）；推荐瀑布流、发现页、详情页加载正常；收藏 AFFiNE 后 D1 `user_bookmarks` 出现记录，收藏页可见；我的页统计（1 收藏 / 4 兴趣）正确；“清除全部个人数据”后 D1 用户/会话/收藏清零并回到引导页；logcat 无崩溃。Wi-Fi 阶段扩展验证：搜索 `note` 打开 joplin 详情，点赞/关注写入 D1（`user_likes=1`/`user_follows=1`），主题切深色写入 D1 后恢复系统，横屏与 1.3 倍字体渲染正常并恢复系统设置，清除数据后账号清理，logcat 无崩溃。
 - Release 模拟器验证（2026-12-28，临时 Android 15 AVD，已清理）：安装签名 Release，匿名登录在 D1 新增用户/会话；选择“仅浏览，不参与统计”并跳过兴趣后信息流正常加载，D1 `analytics_enabled=0`、`onboarding_topics_json=[]`；冷启动 `TotalTime=3603ms` 为软件渲染模拟器数据，不作为性能基线。
 - Debug APK：`app/build/outputs/apk/debug/app-debug.apk`（约 17MB），`applicationId=com.gitnote.app`，`minSdk=23`、`targetSdk=35`、`compileSdk=36`。
@@ -18,7 +18,8 @@ GitNote 的 Android 客户端：Kotlin + Jetpack Compose + Mochi Compose 0.8.1�
 - 详情页：媒体 `HorizontalPager`（按内容区分 `Fit/Crop`、加载失败提示可点击看原图、12s 超时、GIF 支持）、完整标题换行、`FlowRow` 统计与许可证文案、标签/简介去重与完整换行、评分权重与后端解释、README 原生 Markdown 渲染（标题/列表/任务项/表格横滑/引用/代码块复制/图片/安全链接/HTML 清洗/徽章过滤/长文折叠，选题语言切换与翻译状态提示）、Releases（空态/日期/正文展开/预发布标记）、相似项目（排除当前项目）；底部工具栏点赞/收藏/分享/打开 GitHub，底部留白适配手势导航栏避免内容被遮挡；停留 ≥3s 上报 `read` 带 `dwell_ms`；关注/取消关注带 pending 防重复与失败回滚。
 - 收藏：默认收藏夹不可删除；新建/重命名/删除自定义收藏夹；详情页收藏到收藏夹；取消收藏确认；空态「去发现页逛逛」可切换 Tab；离线缓存优先显示。
 - 发现：搜索防抖（350ms）、搜索历史、空态、分类 Chips、热门/新兴列表（`GET /v1/discover`）、筛选 Sheet（语言/最低 Star/创建时间/排序）可组合、可移除、清除筛选；筛选结果与空态正常。
-- 动态：关注项目列表（离线回退缓存；文案明确“GitNote 当前不发送推送通知，更新信息以 GitHub 仓库页面为准”）；「我的」：匿名昵称修改、收藏/喜欢/关注/兴趣统计、主题（系统/浅色/深色）、玻璃效果开关与功耗提示弹窗、省电图形模式、匿名统计与个性化开关、兴趣与偏好 Sheet（分类 + 权重滑杆）、浏览历史 Sheet（打开详情/删除/清空）、清除本地缓存、清除全部个人数据（`DELETE /v1/me` 服务端用户及其点赞/关注/兴趣级联清空，本地回到引导页并重新匿名注册）、关于/开源许可、开发者选项（仅 debug：API 地址覆盖、重新观看引导）。
+- 动态：关注项目列表（离线回退缓存；文案明确“GitNote 当前不发送推送通知，更新信息以 GitHub 仓库页面为准”）；「我的」：匿名昵称修改、收藏/喜欢/关注/兴趣统计、主题（系统/浅色/深色）、玻璃效果开关与功耗提示弹窗、省电图形模式、匿名统计与个性化开关、兴趣与偏好 Sheet（分类 + 权重滑杆）、浏览历史 Sheet（打开详情/删除/清空）、清除本地缓存、清除全部个人数据（`DELETE /v1/me` 服务端用户及其点赞/关注/兴趣级联清空，本地回到引导页并重新匿名注册）、**检查更新**、关于/开源许可、开发者选项（仅 debug：API 地址覆盖、重新观看引导）。
+- 应用内更新（0.2.0 新增）：启动后每 6 小时自动检查一次（同一版本用户选择“稍后”后不自动打扰），也可在「我的 → 检查更新」手动检查；`GET /v1/app/version` 返回版本号/更新说明/SHA-256/大小/下载地址；下载优先走后端中转 `/v1/app/download?version_code=N`，失败回退 GitHub Release 直链；下载到应用私有目录 `filesDir/updates` 并显示进度、可取消；完成后校验 SHA-256、大小、包名、版本号与签名证书；通过 FileProvider + `ACTION_VIEW` 调起系统安装器，Android 8+ 自动检查并引导“安装未知应用”权限，失败/权限步骤提供浏览器下载兜底；不静默安装、不执行动态下发代码。
 - 离线：停止本地 API 后下拉刷新显示缓存内容与「离线缓存」角标；强制停止后重启仍可展示缓存信息流；离线打开已缓存详情正常。
 - 行为上报：QA 数据库确认 `user_interactions`（open/like/follow/bookmark/read，`read.dwell_ms=190788`）与 `feed_impressions`（按用户/日聚合）落库；`analytics_enabled=0` 时不上报。
 - 未观察到应用崩溃（logcat 无 `FATAL EXCEPTION` / `AndroidRuntime` 崩溃）。
@@ -60,17 +61,20 @@ android/
 ├─ keystore/（被忽略）+ keystore.properties（被忽略） # 既有发布签名，禁止重建
 ├─ rollback/（被忽略）                       # 旧 APK 回滚备份
 └─ app/
-   ├─ build.gradle.kts                        # AGP 9.1.1、版本 0.1.0(1)、环境校验与 BuildConfig 注入
+   ├─ build.gradle.kts                        # AGP 9.1.1、版本 0.2.0(2)、环境校验与 BuildConfig 注入
    └─ src/
       ├─ debug/AndroidManifest.xml + res/xml/network_security_config.xml   # 仅 debug 允许明文 HTTP（本地 API）
-      ├─ test/java/.../TextFormatTest.kt、core/markdown/MarkdownParserTest.kt  # 纯函数与 Markdown 解析单元测试
+      ├─ main/res/xml/update_file_paths.xml     # FileProvider 仅暴露 filesDir/updates
+      ├─ test/java/.../TextFormatTest.kt、core/markdown/MarkdownParserTest.kt、core/update/UpdateVersionTest.kt  # 纯函数、Markdown 解析与更新版本校验单元测试
       └─ main/java/com/gitnote/app/
          ├─ GitNoteApplication.kt              # AppContainer（手动 DI）、Coil ImageLoader、定时 flush 事件
-         ├─ MainActivity.kt / GitNoteApp.kt    # 主题、作用域 ViewModelStore、MochiNavHost、5 Tab、路由
+         ├─ MainActivity.kt / GitNoteApp.kt    # 主题、作用域 ViewModelStore、MochiNavHost、5 Tab、路由、全局更新弹窗
          ├─ core/
-         │  ├─ model/Models.kt                 # 与 /v1 API 对应的 @Serializable DTO（含 README 语言/翻译字段）
+         │  ├─ model/Models.kt                 # 与 /v1 API 对应的 @Serializable DTO（含 README 语言/翻译与 AppUpdateDto）
          │  ├─ markdown/MarkdownParser.kt      # 自定义 Markdown AST 解析、HTML 清洗、URL 解析与徽章过滤
          │  ├─ markdown/MarkdownRenderer.kt    # Compose Markdown 渲染（代码块复制/表格横滑/图片超时与点击原图）
+         │  ├─ update/UpdateVersion.kt         # 版本比较、强制更新判断、SHA-256 规范化、进度/大小格式化
+         │  ├─ update/AppUpdateManager.kt      # APK 下载/校验/签名检查/FileProvider 安装/权限设置
          │  ├─ common/TextFormat.kt            # 数字/日期时间/标签/摘要格式化（minSdk 23，无 java.time）
          │  ├─ common/ExternalLinks.kt         # 外链校验与 ACTION_VIEW / 分享
          │  ├─ datastore/SettingsStore.kt      # DataStore Preferences（主题、玻璃、开关、权重、设备 ID 等）
@@ -86,7 +90,8 @@ android/
             ├─ discover/    DiscoverViewModel + DiscoverScreen
             ├─ bookmarks/   BookmarksViewModel + BookmarksScreen
             ├─ activity/    ActivityViewModel + ActivityScreen
-            ├─ profile/     ProfileViewModel + ProfileScreen
+            ├─ profile/     ProfileViewModel + ProfileScreen（含检查更新入口）
+            ├─ update/      UpdateViewModel + UpdateDialog（检查、下载、校验、安装状态）
             └─ onboarding/  OnboardingViewModel + OnboardingScreen
 ```
 
@@ -139,7 +144,7 @@ apiBaseUrl.prod=https://gitnote.pwapi.cn
 - **Coil 3.4.0**（`coil-compose`/`coil-network-okhttp`/`coil-svg`/`coil-gif`）：只对非生成封面加载网络图；后端生成封面（`storageMode=generated` 或 `/v1/covers/`）在卡片上使用本地首字母渐变占位，避免 1200×630 SVG 在窄卡片中裁切失调；详情页仍加载完整 SVG；README 中的 GIF 与图片由 Coil 加载。
 - **未引入 Retrofit / Room / Hilt**（减少 KSP/注解处理与版本风险）：网络层为 OkHttp + kotlinx.serialization 手写 `ApiClient`；本地缓存用 `SQLiteOpenHelper`（`gitnote_cache.db`）；依赖注入为 `AppContainer` + CompositionLocal + `appViewModel` 工厂。后续阶段如需迁移到 Room/Hilt，可保持 Repository 接口不变。
 - **事件队列**：`pending_events`/`pending_impressions` 写入本地 SQLite，`EventRecorder` 600ms 去抖 + 应用级 30s 周期 flush，批量 ≤50，幂等 `client_event_id`；关闭匿名统计立即停止记录并清空待上报队列。
-- **安全与 API 入口**：GitHub Token 与 AI Key 不进入 APK；仅保存匿名会话 token（Android Keystore AES-GCM）；debug 明文 HTTP 仅通过 debug 专属 `network_security_config.xml` 放行；Release 只允许构建期注入的 HTTPS 地址，`ApiClient`/`GitNoteApplication`/`GitNoteRepository` 拒绝运行时覆盖；APK 已扫描无开发地址与本地密钥值。域名迁移与回滚步骤见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。
+- **安全与 API 入口**：GitHub Token 与 AI Key 不进入 APK；仅保存匿名会话 token（Android Keystore AES-GCM）；debug 明文 HTTP 仅通过 debug 专属 `network_security_config.xml` 放行；Release 只允许构建期注入的 HTTPS 地址，`ApiClient`/`GitNoteApplication`/`GitNoteRepository` 拒绝运行时覆盖；APK 已扫描无开发地址与本地密钥值。应用内更新新增 `REQUEST_INSTALL_PACKAGES` 权限与仅暴露 `filesDir/updates` 的 `FileProvider`；下载的安装包必须通过 SHA-256、包名、版本号与签名证书校验后才会调起系统安装器，且明确不支持静默安装。域名迁移与回滚步骤见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。
 
 ## 5. 已验证的 Mochi 0.8.1 用法与注意点
 
@@ -162,7 +167,8 @@ apiBaseUrl.prod=https://gitnote.pwapi.cn
 | P2-4 详情页 | `feature/detail` | 媒体 Pager、完整标题、FlowRow 统计/许可证、标签与简介去重、评分权重/解释、Markdown README（原生中文优先 + AI 翻译语言切换/状态提示）、Releases、Similar、底部玻璃工具栏与安全留白、点赞/收藏/分享/关注、停留计时 |
 | P2-5 发现页 | `feature/discover` | 搜索（`/v1/search`，防抖、历史、空态）+ 列表模式（`/v1/discover`，频道/分类/筛选）；筛选 Sheet 与可移除条件 Chips |
 | P2-6 收藏 | `feature/bookmarks`、`DetailScreen` 收藏 Sheet | 收藏夹 CRUD、卡片取消收藏确认、离线缓存、空态跳发现 |
-| P2-7 我的 | `feature/profile` | 匿名昵称、统计、主题/玻璃/省电、隐私开关、兴趣权重与分类、浏览历史、清除缓存/全部个人数据、关于/许可、debug 开发者选项 |
+| P2-7 我的 | `feature/profile` | 匿名昵称、统计、主题/玻璃/省电、隐私开关、兴趣权重与分类、浏览历史、清除缓存/全部个人数据、检查更新、关于/许可、debug 开发者选项 |
+| 应用内更新（0.2.0） | `feature/update`、`core/update`、`GitNoteApp` | 自动/手动检查、更新弹窗与更新说明、下载进度/取消、SHA-256 与签名/版本校验、系统安装器与权限引导、浏览器兜底 |
 | P2-8 冷启动引导 | `feature/onboarding` | 隐私摘要（可选统计）→ 兴趣分类（可跳过）→ 初始化偏好与兴趣，首屏按兴趣混排 |
 | 动态（补充 Tab） | `feature/activity` | 关注项目列表（复用 `/v1/follows` + 缓存），空态回首页 |
 
@@ -173,6 +179,7 @@ apiBaseUrl.prod=https://gitnote.pwapi.cn
 - `PUT /v1/me/preferences` 写入 `onboarding_topics` 时同步 `user_interests`（显式兴趣 `score=0.9`、取消的分类标记 `removed=1`），使 `/v1/me` 的 `stats.interests` 与后续推荐可用。
 - 后端测试见 `../backend/README.md`（当前 57 项通过）。
 - README 原文/语言/原生中文文件与 AI 翻译（`GET /v1/repos/{owner}/{repo}/readme?lang=zh|original&retry=1`，D1 `0004_readme_content.sql` 缓存表与每日限额），详见 `../backend/README.md`。
+- 应用内更新接口（`GET /v1/app/version`、`GET /v1/app/download?version_code=N`）与 GitHub Release 清单 `gitnote-update.json` 配合，详见 `../backend/README.md`。
 
 ## 8. 已知限制（Phase 2 内部版）
 
@@ -183,3 +190,4 @@ apiBaseUrl.prod=https://gitnote.pwapi.cn
 - 从强制停止状态启动到缓存信息流可见在 Redmi K20 Pro 上约 1.5~2s（约 1s 时仍显示骨架屏），后续可通过同步读取缓存/预取进一步压缩。
 - 未实现 Phase 3/4 功能：举报入口、关注动态内容更新流（当前关注仅展示列表，不推送）、服务端个性化排序、R2 图片等。
 - README 翻译失败/额度耗尽时展示原文和原因，不伪造中文译文；翻译结果来自服务端 AI（Workers AI / 可选 DeepSeek），机器翻译可能有遗漏，超长文档可能标记未完成。
+- 应用内更新下载完整 APK（约 12MB），不是增量补丁或静默热修复；依赖后端版本接口/GitHub Release 可用、系统允许安装未知应用且后续包保持同一签名证书。系统安装器仍会要求用户确认；部分定制系统（如 MIUI）可能增加二次确认或安全扫描步骤。0.1.0 客户端尚无检查更新代码，升级到 0.2.0 需手动安装一次。

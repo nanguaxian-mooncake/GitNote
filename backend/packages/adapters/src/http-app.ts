@@ -41,6 +41,8 @@ import type { AuthContext, GitHubFallbackClient } from './api-store.ts';
 import { GitHubClient } from './github.ts';
 import { createAiProviders } from './ai.ts';
 import type { AiProvider } from './ai.ts';
+import { publicAndroidUpdate, resolveAndroidUpdate } from './app-update.ts';
+import type { AppUpdateSource, ResolvedAndroidUpdate } from './app-update.ts';
 import {
   approveContent,
   claimTask,
@@ -85,6 +87,9 @@ export interface ApiEnv {
   dailyLimit?: number;
   maxChars?: number;
   maxChunks?: number;
+  appUpdate?: AppUpdateSource;
+  APP_UPDATE_REPO?: string;
+  APP_UPDATE_CACHE_SECONDS?: string | number;
   fetchImpl?: typeof fetch;
   github?: GitHubFallbackClient;
   now?: () => number;
@@ -144,6 +149,32 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
   const readmeDailyLimit = Number(env.dailyLimit ?? env.README_TRANSLATE_DAILY_LIMIT ?? 60);
   const readmeMaxChars = Number(env.maxChars ?? env.README_TRANSLATE_MAX_CHARS ?? 3600);
   const readmeMaxChunks = Number(env.maxChunks ?? env.README_TRANSLATE_CHUNKS ?? 8);
+  const appUpdateTtlRaw = Number(env.APP_UPDATE_CACHE_SECONDS ?? 300);
+  const appUpdateTtlMs = Number.isFinite(appUpdateTtlRaw) && appUpdateTtlRaw > 0
+    ? Math.max(15_000, Math.min(appUpdateTtlRaw * 1000, 3_600_000))
+    : 300_000;
+  const appUpdateRepo = (env.APP_UPDATE_REPO ?? 'wzhdgithub/GitNote').trim();
+  const appUpdateSource: AppUpdateSource | null = (() => {
+    if (env.appUpdate) return env.appUpdate;
+    const parts = appUpdateRepo.split('/');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+    const [owner, name] = parts as [string, string];
+    const client = new GitHubClient({ token: env.GITHUB_TOKEN ?? null, timeoutMs: fallbackTimeoutMs });
+    return {
+      getLatestRelease: () => client.getLatestRelease(owner, name),
+      getReleaseAssetText: (assetUrl) => client.getReleaseAssetText(assetUrl),
+      openReleaseAsset: (assetUrl) => client.openReleaseAsset(assetUrl),
+    };
+  })();
+  let appUpdateCache: { at: number; value: ResolvedAndroidUpdate | null } | null = null;
+
+  async function getResolvedAndroidUpdate(): Promise<ResolvedAndroidUpdate | null> {
+    if (!appUpdateSource) return null;
+    if (appUpdateCache && nowFn() - appUpdateCache.at < appUpdateTtlMs) return appUpdateCache.value;
+    const value = await resolveAndroidUpdate(appUpdateSource);
+    appUpdateCache = value ? { at: nowFn(), value } : null;
+    return value;
+  }
 
   function makeRequestId(): string {
     return `req_${ulid(nowFn())}`;
@@ -319,6 +350,63 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
           'public, max-age=300',
           true,
         );
+      }
+
+      // ---- android app update ----
+      if (path === '/v1/app/version' && method === 'GET') {
+        let update: ResolvedAndroidUpdate | null;
+        try {
+          update = await getResolvedAndroidUpdate();
+        } catch (error) {
+          console.error(`[${requestId}] app update resolve failed:`, error instanceof Error ? error.message : String(error));
+          throw new ApiError('UPSTREAM', '检查更新服务暂时不可用，请稍后重试', 503);
+        }
+        if (!update) throw new ApiError('NOT_FOUND', '暂未发布可用更新', 404);
+        return cachedJson(request, publicAndroidUpdate(update), {}, requestId, 'public, max-age=300', true);
+      }
+      if (path === '/v1/app/download' && method === 'GET') {
+        let update: ResolvedAndroidUpdate | null;
+        try {
+          update = await getResolvedAndroidUpdate();
+        } catch (error) {
+          console.error(`[${requestId}] app download resolve failed:`, error instanceof Error ? error.message : String(error));
+          throw new ApiError('UPSTREAM', '安装包暂时无法下载，请稍后重试', 503);
+        }
+        if (!update) throw new ApiError('NOT_FOUND', '暂未发布可用更新', 404);
+        const requestedVersion = intParam(url, 'version_code', { min: 1 });
+        if (requestedVersion !== null && requestedVersion !== update.latest_version_code) {
+          throw new ApiError('NOT_FOUND', '该版本安装包已不可用，请重新检查更新', 404);
+        }
+        if (!appUpdateSource) throw new ApiError('NOT_FOUND', '暂未发布可用更新', 404);
+        let assetResponse: Response | null;
+        try {
+          assetResponse = await appUpdateSource.openReleaseAsset(update.asset_fetch_url);
+        } catch (error) {
+          console.error(`[${requestId}] app download upstream failed:`, error instanceof Error ? error.message : String(error));
+          throw new ApiError('UPSTREAM', '安装包暂时无法下载，请稍后重试', 503);
+        }
+        if (!assetResponse?.body) throw new ApiError('UPSTREAM', '安装包暂时无法下载，请稍后重试', 503);
+        const upstreamLength = Number(assetResponse.headers.get('content-length') ?? '');
+        if (Number.isFinite(upstreamLength) && upstreamLength > 0 && upstreamLength !== update.apk_size) {
+          try {
+            await assetResponse.body.cancel();
+          } catch {
+            // ignore stream cancel errors
+          }
+          throw new ApiError('UPSTREAM', '安装包大小校验失败，请稍后重试', 502);
+        }
+        const safeName = update.latest_version_name.replace(/[^A-Za-z0-9._-]/g, '_');
+        return new Response(assetResponse.body, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/vnd.android.package-archive',
+            'Content-Length': String(update.apk_size),
+            'Content-Disposition': `attachment; filename="GitNote-${safeName}.apk"`,
+            'Cache-Control': 'public, max-age=300',
+            'X-Request-Id': requestId,
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
       }
 
       // ---- auth ----

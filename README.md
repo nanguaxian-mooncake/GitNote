@@ -2,7 +2,7 @@
 
 GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用：用更轻松的方式浏览值得关注的开源项目、理解项目能做什么、收藏并持续追踪更新。
 
-当前版本 **0.1.0** · Android 6.0+（minSdk 23）· Kotlin + Jetpack Compose
+当前版本 **0.2.0** · Android 6.0+（minSdk 23）· Kotlin + Jetpack Compose
 
 [下载 APK](https://github.com/wzhdgithub/GitNote/releases/latest) · [许可证 Apache-2.0](LICENSE) · [架构文档](docs/architecture/API-ENTRY-ARCHITECTURE.md)
 
@@ -62,6 +62,12 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 - **动态**：集中查看已关注的项目列表；当前不发送更新推送通知，项目更新请以 GitHub 仓库页面为准。
 - **我的**：匿名昵称修改、收藏 / 喜欢 / 关注 / 兴趣统计、浏览历史管理、缓存清理与清除全部个人数据。
 
+### 应用内更新
+
+- **自动检查更新**：进入首页后按 6 小时间隔自动检查，也可在「我的 → 检查更新」手动检查；显示当前版本、最新版本、更新说明与安装包大小。
+- **下载与安全校验**：通过 GitNote 后端中转下载 GitHub Release 的 APK（失败时回退 GitHub 直链），显示进度并支持取消；下载后校验 SHA-256、应用包名、版本号与签名证书，必须与当前应用一致才允许安装。
+- **系统安装**：校验通过后通过 FileProvider 调起 Android 系统安装器（需允许 GitNote 安装未知应用）；也提供浏览器下载兜底。不静默安装、不动态下发或执行代码，升级保留本地数据。
+
 ### 隐私与个性化
 
 - **无需注册**：首次使用自动创建匿名账号，用于同步收藏、喜欢、关注和兴趣偏好。
@@ -74,19 +80,21 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/wzhdgithub/GitNote/releases/latest) 下载最新 `app-release.apk`（当前为 `0.1.0`，`versionCode=1`）。
+1. 打开 [Releases](https://github.com/wzhdgithub/GitNote/releases/latest) 下载最新 `app-release.apk`（当前为 `0.2.0`，`versionCode=2`）。
 2. 允许浏览器/文件管理器安装未知来源应用后安装。
 3. 应用会把项目数据同步到 GitNote 后端服务；当前公共 API 入口为 `https://gitnote.pwapi.cn`。
+4. **从 0.1.0 升级到 0.2.0 需手动安装一次**；0.2.0 起可在应用内「我的 → 检查更新」下载并安装后续版本（需在系统中允许 GitNote 安装未知应用）。
 
 - 当前 APK 使用内部发布证书签名（SHA-256：`5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）。后续正式版本保持同一签名，才能覆盖升级并保留本地数据。
-- 如从早期内部测试包（`0.2.0-phase2`，版本号 2000）升级，需要先卸载旧测试包；普通用户直接安装 `0.1.0` 即可。
+- 0.2.0 APK SHA-256：`488d96f51c87b5c00372227d1ea0e9873c771521f44cbf43b84793e064da7171`（约 12MB；完整校验值见 Release 附件）。
+- 如从早期内部测试包（`0.2.0-phase2`，版本号 2000）升级，需要先卸载旧测试包；普通用户直接安装 `0.2.0` 即可。
 
 ---
 
 ## 技术概览
 
 - **Android**：Kotlin、Jetpack Compose、Mochi Compose 设计系统、OkHttp、kotlinx.serialization、Coil（含 GIF）、DataStore、SQLite 离线缓存、Android Keystore 会话存储、自定义 Markdown 解析/渲染。
-- **后端**：Cloudflare Workers + D1；API Worker 处理 `/v1/*`、匿名认证、内容、收藏、偏好与事件；Engine Worker 负责发现任务、内容加工与 Workers AI 中文整理。
+- **后端**：Cloudflare Workers + D1；API Worker 处理 `/v1/*`、匿名认证、内容、收藏、偏好、事件、Android 版本检查与 APK 中转下载；Engine Worker 负责发现任务、内容加工与 Workers AI 中文整理。
 - **边缘入口**：Cloudflare Pages Functions + Service Binding 固定转发到 API Worker，不复制业务代码、不经过 `workers.dev`；当前通过自定义域 `https://gitnote.pwapi.cn` 提供 HTTPS 入口。
 - **API 协议**：统一响应包络 `{ data, meta }` / `{ error }`，请求体上限 64KB，支持 ETag 缓存与匿名会话 token。
 
@@ -102,7 +110,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ## 当前版本说明与已知限制
 
-当前为 **0.1.0 初始公开版本**，核心浏览、搜索、详情、收藏、关注与个人数据管理流程已可用，但仍有以下限制：
+当前为 **0.2.0 版本**，核心浏览、搜索、详情、收藏、关注、README 中文展示与应用内更新流程已可用，但仍有以下限制：
 
 - 公共 API 使用免费社区子域 `gitnote.pwapi.cn`（CNAME 到 Cloudflare Pages），无 SLA、可能调整或回收，也不提供备案；`gitnote-api-edge.pages.dev` 作为技术回退入口保留。
 - 中国大陆部分蜂窝网络到 Cloudflare 的 IPv6 路径存在 TLS 重置，应用会回退 IPv4，可能增加请求耗时；`pwdns` 解析修改后如遇旧缓存，需要刷新 DNS 或重连网络。
@@ -112,7 +120,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 - 搜索优先返回后端已收录并发布的中文项目目录；本地结果不足时，会通过 GitHub 实时搜索兜底补充结果（结果缓存并受限流影响）。实时兜底结果只有 GitHub 原始信息，首次点击详情时会按需抓取并生成模板中文详情后进入本地目录，之后可正常点赞、收藏与关注；它们不会立即拥有 AI 精修摘要与实拍封面。
 - 首页推荐来自后端已发布目录，不是 GitHub 全站实时榜单；新项目由后端发现任务持续补充。
 - README 中文 AI 翻译依赖服务端 AI 服务与免费额度：当前使用 Cloudflare Workers AI 免费计划（每日 10,000 neurons），额度耗尽、限流或上游不可用时会回退原文并提示原因；翻译结果按原文 SHA-256 缓存，原文变化后重新生成。翻译按结构分块处理（默认最多 8 块、约 3600 字符，单日翻译次数有上限），超长 README 可能仅翻译前部并标记为未完成，机器翻译质量以原文为准。
-- 当前本地最新构建已包含 README Markdown/中文翻译与详情页/首页优化（构建信息与校验值见 Android 文档）；GitHub Releases 上的安装包是否已更新，请以 Release 发布说明为准。
+- 应用内更新采用“检查版本 → 下载完整 APK → 校验 SHA-256/签名/版本 → 系统安装器确认”的方式，不是静默安装或代码热补丁；需要系统允许 GitNote 安装未知应用，部分定制系统可能额外要求确认。更新依赖 GitHub Release 与后端版本接口可用，且后续安装包必须保持同一签名证书。
 - 项目内容由公开 GitHub 信息与 AI/模板整理生成，仅供发现与参考；具体以项目官方仓库为准。如项目作者希望下架内容，可通过 Issue 联系处理。
 
 ---

@@ -415,6 +415,8 @@ async function cmdServe(dbPath: string, args: ParsedArgs): Promise<void> {
       README_TRANSLATE_DAILY_LIMIT: process.env.README_TRANSLATE_DAILY_LIMIT,
       README_TRANSLATE_MAX_CHARS: process.env.README_TRANSLATE_MAX_CHARS,
       README_TRANSLATE_CHUNKS: process.env.README_TRANSLATE_CHUNKS,
+      APP_UPDATE_REPO: process.env.APP_UPDATE_REPO,
+      APP_UPDATE_CACHE_SECONDS: process.env.APP_UPDATE_CACHE_SECONDS,
     },
   });
   const server = createServer(async (req, res) => {

@@ -11,6 +11,7 @@ import com.gitnote.app.core.datastore.SettingsStore
 import com.gitnote.app.core.datastore.TokenStore
 import com.gitnote.app.core.network.ApiClient
 import com.gitnote.app.core.network.EventRecorder
+import com.gitnote.app.core.update.AppUpdateManager
 import com.gitnote.app.data.GitNoteRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ class AppContainer(application: Application) {
     )
     val eventRecorder = EventRecorder(appScope, database, apiClient)
     val repository = GitNoteRepository(settingsStore, database, apiClient, eventRecorder)
+    val appUpdateManager = AppUpdateManager(application, apiClient, BuildConfig.VERSION_NAME)
 
     init {
         appScope.launch {

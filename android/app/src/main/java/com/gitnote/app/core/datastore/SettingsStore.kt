@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
@@ -51,6 +53,8 @@ class SettingsStore(context: Context) {
         val WEIGHT_POPULARITY = stringPreferencesKey("weight_popularity")
         val WEIGHT_DISCOVERY = stringPreferencesKey("weight_discovery")
         val ONBOARDING_TOPICS = stringSetPreferencesKey("onboarding_topics")
+        val UPDATE_LAST_CHECK_MS = longPreferencesKey("update_last_check_ms")
+        val UPDATE_IGNORED_VERSION_CODE = intPreferencesKey("update_ignored_version_code")
     }
 
     private fun Preferences.toSettings(): AppSettings = AppSettings(
@@ -129,6 +133,18 @@ class SettingsStore(context: Context) {
             prefs[Keys.ANALYTICS_ENABLED] = analytics
             prefs[Keys.PERSONALIZED_ENABLED] = personalized
         }
+    }
+
+    suspend fun lastUpdateCheckAt(): Long = dataStore.data.first()[Keys.UPDATE_LAST_CHECK_MS] ?: 0L
+
+    suspend fun setLastUpdateCheckAt(timestamp: Long) {
+        dataStore.edit { it[Keys.UPDATE_LAST_CHECK_MS] = timestamp }
+    }
+
+    suspend fun ignoredUpdateVersionCode(): Int = dataStore.data.first()[Keys.UPDATE_IGNORED_VERSION_CODE] ?: 0
+
+    suspend fun setIgnoredUpdateVersionCode(versionCode: Int) {
+        dataStore.edit { it[Keys.UPDATE_IGNORED_VERSION_CODE] = versionCode }
     }
 
     suspend fun clearAllPersonalData() {

@@ -1,6 +1,7 @@
 package com.gitnote.app.data
 
 import com.gitnote.app.core.database.GitNoteDatabase
+import com.gitnote.app.core.model.AppUpdateDto
 import com.gitnote.app.core.model.BrowsingHistoryEntry
 import com.gitnote.app.core.model.CardDto
 import com.gitnote.app.core.model.CategoriesData
@@ -62,6 +63,10 @@ class GitNoteRepository(
     fun setAnalyticsEnabled(enabled: Boolean) = events.setAnalyticsEnabled(enabled)
 
     suspend fun flushEvents() = events.flush()
+
+    // ---- app update ----
+
+    suspend fun latestAppUpdate(): ApiResult<AppUpdateDto> = api.latestAppUpdate()
 
     // ---- session & categories ----
 

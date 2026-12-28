@@ -45,6 +45,9 @@ import com.gitnote.app.core.designsystem.rememberIsLowRamDevice
 import com.gitnote.app.core.model.CategoryDto
 import com.gitnote.app.core.model.WeightsDto
 import com.gitnote.app.core.network.ApiResult
+import com.gitnote.app.core.update.UpdateVersion
+import com.gitnote.app.feature.update.UpdatePhase
+import com.gitnote.app.feature.update.UpdateViewModel
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -85,6 +88,10 @@ fun ProfileScreen(
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val updateVm = appViewModel<UpdateViewModel> {
+        UpdateViewModel(it.repository, it.appUpdateManager, it.settingsStore)
+    }
+    val updateState by updateVm.state.collectAsStateWithLifecycle()
     val toast = LocalToastState.current
     val colors = MochiTheme.colorScheme
     val context = LocalContext.current
@@ -265,6 +272,29 @@ fun ProfileScreen(
             }
 
             MochiListSection(header = "关于", modifier = Modifier.padding(horizontal = 16.dp)) {
+                val updateInfo = updateState.info
+                val hasNewVersion = updateInfo != null && UpdateVersion.isNewer(BuildConfig.VERSION_CODE.toLong(), updateInfo.latestVersionCode)
+                val updateSubtitle = when {
+                    updateState.phase == UpdatePhase.CHECKING -> "正在检查更新…"
+                    hasNewVersion -> updateInfo?.let { info -> when (updateState.phase) {
+                        UpdatePhase.DOWNLOADING, UpdatePhase.VERIFYING -> "正在下载 ${info.latestVersionName} ${updateState.progress}%"
+                        UpdatePhase.READY, UpdatePhase.NEED_PERMISSION, UpdatePhase.INSTALLING -> "新版本 ${info.latestVersionName} 已下载，等待安装"
+                        UpdatePhase.FAILED -> "新版本 ${info.latestVersionName} 更新未完成"
+                        else -> "发现新版本 ${info.latestVersionName}"
+                    } } ?: "点击检查更新"
+                    updateState.phase == UpdatePhase.UP_TO_DATE -> "已是最新版本"
+                    updateState.phase == UpdatePhase.FAILED -> "检查失败，点击重试"
+                    else -> "当前版本 ${BuildConfig.VERSION_NAME}"
+                }
+                MochiListRow(
+                    title = "检查更新",
+                    subtitle = updateSubtitle,
+                    leading = { MochiLucideIcon("rotate-ccw", size = 18.dp) },
+                    chevron = true,
+                    onClick = {
+                        if (hasNewVersion) updateVm.showDialog() else updateVm.checkForUpdate()
+                    },
+                )
                 MochiListRow(
                     title = "关于与开源许可",
                     subtitle = "GitNote ${BuildConfig.VERSION_NAME}",

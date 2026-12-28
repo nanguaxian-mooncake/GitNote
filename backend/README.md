@@ -8,7 +8,7 @@
 
 **已验证（本机，2026-12-28）**
 
-- `npx tsc --noEmit` 通过；`npm test` 57 个测试全部通过（`node --test`，内存 SQLite + Mock GitHub/AI，含 README 语言识别、翻译流水线与限额/缓存测试）。
+- `npx tsc --noEmit` 通过；`npm test` 62 个测试全部通过（`node --test`，内存 SQLite + Mock GitHub/AI，含 README 语言识别/翻译限额测试与 Android 应用更新接口测试）。
 - Phase 2 补充接口已验证：`POST /v1/interactions`（白名单/幂等/批量上限）、`POST /v1/feed/impressions`（按用户/日聚合）、`GET /v1/discover`（channel/分类/语言/Star/创建时间/排序/游标签名校验）以及偏好 `onboarding_topics` 同步显式兴趣（`/v1/me` 兴趣统计随之变化）。
 - 本地 SQLite（`node:sqlite`）迁移幂等、外键级联、FTS5 中文二元组检索、单字 LIKE 回退（≤50 字节）。
 - Wrangler 4.177.0：`d1:migrate` 本地 D1 应用成功且重复执行显示 `No migrations to apply`；`d1:seed` 成功；`worker:api`、`worker:engine` 本地 `wrangler dev` 启动并响应；两 Worker `wrangler deploy --dry-run` 打包通过。
@@ -17,6 +17,7 @@
 - **Cloudflare 远程部署（2026-12-28）**：D1 `gitnote-db` 已建库并应用 `0001_init.sql`、写入 `seeds/seed-dev.sql`（61 topics / 41 sources）；API Worker `gitnote-api.gitnote-yjhsb.workers.dev` 与 Engine Worker `gitnote-engine.gitnote-yjhsb.workers.dev` 已部署；GitHub Token 认证配额实测 core 5000/hr（`/rate_limit` 200）；Cron 已实际触发（`*/2` 队列 Cron 处理任务、`0 */6` 发现 Cron 已配置）；API 经本机代理 HTTP 实测 `/v1/health`、`/v1/discover`、`/v1/search`、详情、`POST /v1/auth/anonymous`、`/v1/feed` 与 `/internal/content/review` 均正常。手动导入 30 个真实项目，已发布 28 个（3 个由 Workers AI `@cf/qwen/qwen3.8-27b` 生成并自动审核通过，25 个为模板兜底后人工审核通过；`gedoor/legado` 质量分 41.8 被拒，`duckduckgo/iOS` 因 archived 过滤）。
 - **零成本 API 入口（2026-12-28）**：Cloudflare Pages 项目 `gitnote-api-edge`（`https://gitnote-api-edge.pages.dev`）通过 Advanced Mode `_worker.js` 固定 Service Binding `API -> gitnote-api` 转发到现有 API Worker；当前公网正式入口为 `https://gitnote.pwapi.cn`（pwdns 免费子域 CNAME -> Pages，Pages 自定义域已 `active`；`pages.dev` 保留为回退），不使用 `workers.dev` 公网链路，不复制业务代码。`smoke:edge` 在新域名 30/30 通过（含认证、偏好、收藏夹/收藏读写、错误分支与临时用户清理）；国内 WLAN IPv4 与真机中国移动 LTE/Wi-Fi 已实测通过，真机 IPv6 到 Cloudflare TLS 重置但 OkHttp 可回退 IPv4（风险与测试记录见架构文档；pwdns 无 SLA/条款限制商用，长期仍建议迁移到自有域名/`eu.org`）。详见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md) 与 [`../docs/architecture/ADR-API-ENTRY.md`](../docs/architecture/ADR-API-ENTRY.md)。
 - **Workers AI 真实调用（2026-12-28）**：`@cf/qwen/qwen3.8-27b` 经 AI binding 与 REST 均跑通；该模型为推理模型，默认 `reasoning_effort=xhigh` 会占满 token 导致 `content=null`，代码已对 qwen3.8 传 `reasoning_effort=low` 并把 `max_tokens` 调至 2400，实测可输出完整合法 JSON 并自动通过（confidence 0.92~0.95）。注意 Cloudflare Workers 免费计划每日仅 10,000 neurons，当日诊断与调用已耗尽；已将 25 个模板内容重新生成任务排期到 2026-12-29 / 2026-12-30 00:05 UTC（配额重置后）分批执行，AI 成功后会自动替换模板内容。
+- **Android 应用内更新接口（2026-12-28，0.2.0）**：`GET /v1/app/version` 读取 GitHub 最新 Release 的 `gitnote-update.json` 清单与 `app-release.apk` 资产，校验版本号、应用标识、SHA-256（优先清单、GitHub 资产 digest、`.sha256` 附件）、大小与 digest 一致性后返回版本元数据；`GET /v1/app/download?version_code=N` 由 API Worker 流式中转对应 Release APK（校验请求版本与上游 `Content-Length`），避免客户端直连 GitHub 不稳；仅代理当前最新 Release 的固定资产，不接受任意 URL。版本结果内存缓存 300 秒（不缓存空结果），响应 `Cache-Control: public, max-age=300` + ETag；无可用清单返回 404。环境变量 `APP_UPDATE_REPO`（默认 `wzhdgithub/GitNote`）、`APP_UPDATE_CACHE_SECONDS`（默认 300）；复用服务端 `GITHUB_TOKEN`，无新增密钥。
 - **README Markdown 与中文翻译（2026-12-28）**：远程 D1 已应用 `0004_readme_content.sql`；采集时保存原始 README Markdown、语言，并自动识别根目录原生中文 README（如 `README.zh-CN.md`、`README_zh.md`、`README_zh_CN.md`）优先使用。`GET /v1/repos/{owner}/{repo}/readme?lang=zh` 在原文非中文时调用服务端 AI 翻译（API Worker 通过 Workers AI binding，支持注入/DeepSeek translator），代码块/行内代码/图片/链接/URL/HTML 以占位符保护并按结构分块，结果按策略版本/目标语言/原文 SHA-256 缓存于 `readme_translations`，`readme_translation_usage` 限制每日翻译次数（默认 60），并发请求合并、失败 5 分钟冷却、`retry=1` 强制重试；迁移前导入的旧仓库首次访问时懒回填原始 README。翻译失败/额满/未配置时返回 `display.source=original_fallback` 与 `translation.error_code`（如 `ai_quota`），不伪造译文；`lang=original` 返回原文，不带 `lang` 保持旧版摘要响应。**线上限制**：2026-12-28 当日 Workers AI 免费 10,000 neurons 额度已耗尽，生产英文仓库 `toeverything/AFFiNE` 实测返回 `original_fallback` + `ai_quota`（`retryable=false`）且 `display.markdown` 为真实原始 Markdown；原生中文仓库 `krahets/hello-algo` 实测返回 `native_zh` 且不调用 AI。真实翻译成功路径当前由本地测试 translator 覆盖（真实占位符保护/分块/缓存/回退逻辑），待免费额度重置或配置 DeepSeek 后做线上成功输出验证。
 
 **仍待验证（需要凭据 / 生产部署 / 真实数据量）**
@@ -47,13 +48,13 @@ backend/
 │  ├─ engine-core/src/             # 纯逻辑：六维评分+热度、基础过滤、README 解析/语言识别/图片提取、Markdown 翻译保护与分块、生成封面 SVG、
 │  │                               #   趋势页解析、AI 提示词/校验/指纹/模板、任务查询与退避、配额计算、搜索分词
 │  └─ adapters/src/                # Db 适配（D1 / node:sqlite）、迁移器、storage（表操作/任务队列/审核/指标/清理）、
-│                                  #   api-store、http-app（统一 API Handler）、github 客户端、readme-documents/readme-service（原生中文发现与翻译缓存）、AI Providers、pipeline、engine 装配
+│                                  #   api-store、http-app（统一 API Handler）、github 客户端、readme-documents/readme-service（原生中文发现与翻译缓存）、app-update（Android 版本与安装包中转）、AI Providers、pipeline、engine 装配
 ├─ apps/
 │  ├─ api-worker/src/index.ts      # Cloudflare Worker：API（DB + Workers AI binding），不持有明文 AI Key
 │  ├─ api-edge/                    # 可替换 Pages 入口层：wrangler.jsonc（固定 services 绑定）+ public/_worker.js（仅转发）
 │  ├─ engine-worker/src/index.ts   # Cloudflare Worker：Cron 调度 + 手动 /run（需内部密钥）
 │  └─ cli/src/main.ts              # Node CLI：迁移、种子、采集、审核、指标、备份、恢复校验、本地 serve
-└─ tests/                          # node:test：engine / pipeline / api / db / cli / readme
+└─ tests/                          # node:test：engine / pipeline / api / db / cli / readme / app-update
 ```
 
 共享包通过相对路径 `.ts` 导入（符合 Node 原生 TS 类型擦除与 wrangler esbuild 打包），未引入 Hono/Vitest 等额外依赖。
@@ -106,7 +107,7 @@ npm run worker:engine       # http://127.0.0.1:8788
 当前状态（账号已通过 Wrangler OAuth 登录；以下操作均已完成，无需重复执行）：
 
 - D1：`gitnote-db`（`database_id` 已写入两个 Worker 的 `wrangler.jsonc`，`APP_ENV=production`）；远程已应用 `migrations/0001_init.sql`、`0002_github_search_cache.sql`、`0003_github_search_items.sql`、`0004_readme_content.sql` 并导入 `seeds/seed-dev.sql`（61 topics、41 discovery_sources）。
-- API Worker：`gitnote-api` → `https://gitnote-api.gitnote-yjhsb.workers.dev`（默认地址仅保留，不作为国内生产入口）；绑定 `DB` 与 Workers AI `AI`；vars `APP_ENV=production`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`、`README_TRANSLATE_ENABLED=1`、`README_TRANSLATE_DAILY_LIMIT=60`、`README_TRANSLATE_MAX_CHARS=3600`、`README_TRANSLATE_CHUNKS=8`；secrets `ENGINE_SECRET`、`GITHUB_TOKEN`（仅用于 `/v1/search` 的 GitHub 实时搜索兜底，只读公开数据）。2026-12-28 最新部署版本 `31653658-65fc-4ca0-86cc-6c8560367a95`（含 README 翻译与模板边界截断修复）。
+- API Worker：`gitnote-api` → `https://gitnote-api.gitnote-yjhsb.workers.dev`（默认地址仅保留，不作为国内生产入口）；绑定 `DB` 与 Workers AI `AI`；vars `APP_ENV=production`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`、`README_TRANSLATE_ENABLED=1`、`README_TRANSLATE_DAILY_LIMIT=60`、`README_TRANSLATE_MAX_CHARS=3600`、`README_TRANSLATE_CHUNKS=8`、`APP_UPDATE_REPO=wzhdgithub/GitNote`、`APP_UPDATE_CACHE_SECONDS=300`；secrets `ENGINE_SECRET`、`GITHUB_TOKEN`（用于 `/v1/search` GitHub 实时搜索兜底与 Android 版本接口读取 Release，只读公开数据）。2026-12-28 最新部署版本 `20fe529f-6aa9-4afa-9ce4-4b434a9c4250`（含 App 更新接口与 README 翻译/模板截断修复）。
 - 搜索兜底（2026-12-28 新增）：`GET /v1/search` 保持“本地已发布目录优先”，当本页本地结果未填满 `limit` 时追加 GitHub Search API 实时结果（`repo_id` 形如 `gh_<id>`，排除本地已收录项目），默认由 API Worker 的 `GITHUB_TOKEN` 认证访问 GitHub（Search 30 次/分钟）；结果按查询条件 + 页码写入 D1 `github_search_cache`，默认缓存 600 秒（`GITHUB_SEARCH_CACHE_TTL_SECONDS`，范围 30~3600）；可用 `GITHUB_SEARCH_FALLBACK=0` 关闭，`GITHUB_SEARCH_TIMEOUT_MS` 控制上游超时（默认 6000ms）。响应 `data.mode` 为 `fts/like/none/github/fts+github/like+github`，`meta.fallback` 为 `github/cache/error`；GitHub 限流或超时时自动降级返回本地结果并附带 `meta.fallback_reason`，不会让搜索接口 500。实时兜底结果首次点击详情时按需收录：仅允许近期兜底搜索出现过的仓库（`github_search_items` / 未过期 `github_search_cache`），后端调用 GitHub Core API 抓取仓库信息并以固定 `gh_<id>` 写入 `repositories`，生成模板中文内容并发布（进入 feed_pool/search_fts），随后详情、README/Releases 摘要、点赞/收藏/关注均可用；上游限流返回 `503 UPSTREAM_LIMITED` + `Retry-After`，未出现过的仓库仍返回 404，避免被任意触发抓取。
 - Pages 入口（2026-12-28 新增）：`gitnote-api-edge` → 默认 `https://gitnote-api-edge.pages.dev`，自定义域 `https://gitnote.pwapi.cn`（pwdns CNAME，已 `active`）；配置 `apps/api-edge/wrangler.jsonc`，函数 `apps/api-edge/public/_worker.js`；生产 Service Binding `API -> gitnote-api`；无 secret、无环境变量、无 KV/R2/D1 绑定；仅 production 部署（preview 未配置绑定，不使用）。重新部署：`npm run pages:deploy`；验证：`npm run smoke:edge` 或 `node scripts/smoke-api-edge.mjs https://gitnote.pwapi.cn`；部署/迁移/回滚详见 [`../docs/architecture/API-ENTRY-ARCHITECTURE.md`](../docs/architecture/API-ENTRY-ARCHITECTURE.md)。
 - Engine Worker：`gitnote-engine` → `https://gitnote-engine.gitnote-yjhsb.workers.dev`；绑定 `DB` 与 Workers AI binding `AI`；vars `APP_ENV=production`、`TASKS_PER_TICK=2`、`MAX_IMAGES_PER_REPO=3`、`WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`、`AUTO_APPROVE_MIN_CONFIDENCE=0.25`；secrets `ENGINE_SECRET`、`GITHUB_TOKEN`；Cron `*/2 * * * *`（处理队列，每次 2 个任务）、`0 3 * * *`、`0 */6 * * *`（发现 + 队列）、`30 4 * * 1`。2026-12-28 最新部署版本 `be82da1c-9a16-4905-b5e1-07fbcd66b022`（含 README 原始 Markdown/语言存储与模板边界截断修复）。
@@ -159,7 +160,7 @@ node apps/cli/src/main.ts serve [--port 8787]
 
 统一响应：成功 `{ data, meta: { request_id, cursor?, has_more? } }`；失败 `{ error: { code, message, retry_after?, request_id } }`。错误码：`INVALID_REQUEST/UNAUTHENTICATED/FORBIDDEN/NOT_FOUND/CONFLICT/RATE_LIMITED/UPSTREAM_LIMITED/INTERNAL`。请求体上限 64KB 且校验 `Content-Type: application/json`；时间字段 ISO-8601 UTC。
 
-- 公共只读（`Cache-Control: public, max-age=300` + 稳定 ETag，支持 `If-None-Match` → 304）：`GET /v1/config`、`/v1/categories`、`/v1/topics`、`/v1/repos/trending`、`/v1/repos/new`、`/v1/discover`、`/v1/search`、未带 token 的详情及子资源、`/v1/covers/{repoId}.svg`。
+- 公共只读（`Cache-Control: public, max-age=300` + 稳定 ETag，支持 `If-None-Match` → 304）：`GET /v1/config`、`/v1/categories`、`/v1/topics`、`/v1/repos/trending`、`/v1/repos/new`、`/v1/discover`、`/v1/search`、`/v1/app/version`、未带 token 的详情及子资源、`/v1/covers/{repoId}.svg`；`GET /v1/app/download?version_code=N` 为 APK 流式下载（`public, max-age=300`）。
 - 私有（`Cache-Control: private, no-store`）：`/v1/feed`（需匿名 token）、`/v1/interactions`、`/v1/feed/impressions`、`/v1/me*`、`/v1/bookmarks*`、`/v1/bookmark-collections*`、`/v1/follows`、带 token 的详情（含 `viewer`）。
 - 认证：`POST /v1/auth/anonymous`（`device_id` 8~128 字符）返回 `{user_id, token, expires_at, is_new}`；服务端只存 SHA-256(token) 与哈希设备标识，默认创建「默认收藏」收藏夹与默认偏好；`DELETE /v1/me` 撤销并级联删除用户数据。
 - 接口：
@@ -168,6 +169,7 @@ node apps/cli/src/main.ts serve [--port 8787]
   - `GET /v1/discover?channel=recommend|hot|new&category=&language=&min_stars=&max_stars=&created_days=&sort=relevance|stars|updated&cursor=&limit=`（发现页列表模式；行为与 `/v1/feed` 相同但公开缓存，`mode=browse`）
   - `POST /v1/interactions`（`events` ≤50：`open/read/like/unlike/bookmark/unbookmark/hide/github_click/share/follow/unfollow`；`client_event_id` 幂等）、`POST /v1/feed/impressions`（`session_id` + `items` ≤50，按用户/日合并上限 300）
   - `GET /v1/repos/trending?window=24h|7d|30d`、`GET /v1/repos/new`
+  - `GET /v1/app/version`（Android 最新版本、更新说明、SHA-256、APK 大小、中转/回退下载地址）、`GET /v1/app/download?version_code=N`（流式中转当前 Release 的 `app-release.apk`）
   - `GET /v1/repos/{owner}/{repo}` 及 `/readme`、`/releases`、`/similar`、`/stats`
   - `GET /v1/search?q=&category=&language=&min_stars=&max_stars=&created_days=&sort=relevance|stars|updated&cursor=&limit=`（q≤100；中文二元组 FTS5，单字/无 token 时 LIKE 回退，超 50 字节 LIKE 模式自动放弃匹配；本地目录未填满时追加 GitHub 实时搜索结果，带 D1 缓存与游标分页；响应 meta 可含 `fallback=github|cache|error` 与 `fallback_reason`）
   - `GET /v1/categories`、`GET /v1/topics`
@@ -192,10 +194,11 @@ node apps/cli/src/main.ts serve [--port 8787]
 
 ## 9. 安全与合规要点
 
-- GitHub Token 与 AI Key 仅保存在服务端环境变量/Worker secrets；API Worker 持有只读 `GITHUB_TOKEN` 用于实时搜索兜底，并通过服务端 Workers AI binding（或服务端 DeepSeek Key）执行 README 中文翻译，Android 客户端永不内置任何密钥。
+- GitHub Token 与 AI Key 仅保存在服务端环境变量/Worker secrets；API Worker 持有只读 `GITHUB_TOKEN` 用于实时搜索兜底、读取最新 GitHub Release 的更新清单并中转 APK，并通过服务端 Workers AI binding（或服务端 DeepSeek Key）执行 README 中文翻译，Android 客户端永不内置任何密钥。
+- App 更新接口仅代理最新 Release 中清单声明的 APK 资产 URL，不接受客户端传入的下载地址；下载返回固定 APK Content-Type，客户端安装前还会校验 SHA-256、包名、版本号与签名证书并调起系统安装器，不静默安装。
 - README、仓库描述、Release 等外部内容视为不可信数据：仅在提示词 `<UNTRUSTED_DATA>` 内提供，不执行其中指令；AI 输出禁止 URL，校验器拦截提示注入与绝对化用语；README 翻译使用受保护占位符并校验占位符未丢失，出站链接仅允许 `http/https`；SVG 封面与 API 文本均转义输出，客户端 Markdown 渲染丢弃脚本/危险协议。
 - 仓库数据来源遵循 GitHub 公开信息；图片默认外链原站并记录许可证快照/归因；版权投诉可 `review takedown` 下架并同步移除信息流与搜索。GitHub Trending 页面抓取条款风险见 `research/RISK_ASSESSMENT.md`（待确认）。
 
 ## 10. 测试覆盖
 
-`tests/readme.test.ts`（README 语言识别与原生中文文件选择、占位符保护/分块/占位符丢失拒绝、真实翻译路径缓存与旁路 `lang=original`、内容哈希变化使旧翻译失效并重新生成、失败降级/冷却/`retry=1`、免费额度错误映射为非重试 `ai_quota`、每日限额与旧仓库懒回填、无 GitHub 时旧摘要回退）、`tests/engine.test.ts`（评分、过滤、README/图片解析、Trending 解析、SVG、校验/模板/指纹、分词、配额）、`tests/pipeline.test.ts`（端到端 Mock 流水线、图片校验与生成封面、模板回退、预算/请求上限、Provider 错误、Trending、手动导入、重试/dead/lease、配额保护、下架、DeepSeek/Workers AI Provider、发现源调度）、`tests/api.test.ts`（认证/哈希/注销、偏好与兴趣同步、信息流排序分页过滤、详情/子资源/封面/ETag/评分解释元数据、中文与单字搜索、GitHub 实时搜索兜底与缓存/去重/分页/降级、兜底结果按需收录与详情/收藏/关注交互、发现页浏览筛选分页、收藏夹与严格用户隔离、点赞关注、行为事件与曝光聚合、内部接口、错误包络）、`tests/db.test.ts`（迁移幂等/种子/FK/任务队列/清理）、`tests/cli.test.ts`（CLI 全命令、审核流、备份恢复、本地 HTTP serve）。
+`tests/app-update.test.ts`（Android 版本清单解析与 ETag/缓存、APK 中转与 version_code 校验、清单 SHA-256/digest/sidecar 一致性、缺失/草稿/非法清单拒绝、上游失败与长度异常处理）、`tests/readme.test.ts`（README 语言识别与原生中文文件选择、占位符保护/分块/占位符丢失拒绝、真实翻译路径缓存与旁路 `lang=original`、内容哈希变化使旧翻译失效并重新生成、失败降级/冷却/`retry=1`、免费额度错误映射为非重试 `ai_quota`、每日限额与旧仓库懒回填、无 GitHub 时旧摘要回退）、`tests/engine.test.ts`（评分、过滤、README/图片解析、Trending 解析、SVG、校验/模板/指纹、分词、配额）、`tests/pipeline.test.ts`（端到端 Mock 流水线、图片校验与生成封面、模板回退、预算/请求上限、Provider 错误、Trending、手动导入、重试/dead/lease、配额保护、下架、DeepSeek/Workers AI Provider、发现源调度）、`tests/api.test.ts`（认证/哈希/注销、偏好与兴趣同步、信息流排序分页过滤、详情/子资源/封面/ETag/评分解释元数据、中文与单字搜索、GitHub 实时搜索兜底与缓存/去重/分页/降级、兜底结果按需收录与详情/收藏/关注交互、发现页浏览筛选分页、收藏夹与严格用户隔离、点赞关注、行为事件与曝光聚合、内部接口、错误包络）、`tests/db.test.ts`（迁移幂等/种子/FK/任务队列/清理）、`tests/cli.test.ts`（CLI 全命令、审核流、备份恢复、本地 HTTP serve）。

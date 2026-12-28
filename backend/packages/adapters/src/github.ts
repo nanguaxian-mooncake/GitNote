@@ -61,6 +61,21 @@ export interface GitHubContentEntry {
   type?: string;
 }
 
+export interface GitHubReleaseAsset {
+  name?: string;
+  browser_download_url?: string;
+  url?: string;
+  size?: number;
+  digest?: string | null;
+  content_type?: string;
+}
+
+export interface GitHubReleaseDetail extends GitHubRelease {
+  assets?: GitHubReleaseAsset[];
+  draft?: boolean;
+  prerelease?: boolean;
+}
+
 function decodeContentFile(data: GitHubContentFile | null): ReadmePayload | null {
   if (!data || data.type === 'dir') return null;
   let text = '';
@@ -108,15 +123,17 @@ export class GitHubClient {
     return headers;
   }
 
-  private async rawFetch(url: string, init: RequestInit & { resource?: GitHubResource } = {}): Promise<Response> {
+  private async rawFetch(url: string, init: RequestInit & { resource?: GitHubResource; timeoutMs?: number } = {}): Promise<Response> {
+    const timeoutMs = init.timeoutMs ?? this.timeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const { timeoutMs: _timeoutMs, resource: _resource, ...fetchInit } = init;
     try {
-      const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
+      const response = await this.fetchImpl(url, { ...fetchInit, signal: controller.signal });
       if (init.resource && this.onQuota) await this.onQuota(init.resource, response.headers, response.status);
       return response;
     } catch (error) {
-      const message = error instanceof Error && error.name === 'AbortError' ? `GitHub request timed out after ${this.timeoutMs}ms` : `GitHub request failed: ${error instanceof Error ? error.message : String(error)}`;
+      const message = error instanceof Error && error.name === 'AbortError' ? `GitHub request timed out after ${timeoutMs}ms` : `GitHub request failed: ${error instanceof Error ? error.message : String(error)}`;
       throw new GitHubError(message, 0, { rateLimited: false });
     } finally {
       clearTimeout(timer);
@@ -203,6 +220,38 @@ export class GitHubClient {
       if (error instanceof GitHubError && error.status === 404) return [];
       throw error;
     }
+  }
+
+  async getLatestRelease(owner: string, name: string): Promise<GitHubReleaseDetail | null> {
+    try {
+      const result = await this.apiRequest<GitHubReleaseDetail>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases/latest`, 'github_core');
+      return result.data ?? null;
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async getReleaseAssetText(assetUrl: string): Promise<string | null> {
+    if (!/^https:\/\//i.test(assetUrl)) return null;
+    const response = await this.rawFetch(assetUrl, {
+      method: 'GET',
+      headers: this.headers('application/octet-stream'),
+      timeoutMs: 15_000,
+    });
+    if (!response.ok) return null;
+    const text = await response.text();
+    return text.length > 200_000 ? null : text;
+  }
+
+  async openReleaseAsset(assetUrl: string): Promise<Response | null> {
+    if (!/^https:\/\//i.test(assetUrl)) return null;
+    const response = await this.rawFetch(assetUrl, {
+      method: 'GET',
+      headers: this.headers('application/octet-stream'),
+      timeoutMs: 30_000,
+    });
+    return response.ok ? response : null;
   }
 
   async getContributors(owner: string, name: string): Promise<ContributorsPayload> {

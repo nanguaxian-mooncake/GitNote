@@ -293,6 +293,23 @@ data class ReadmeDto(
 )
 
 @Serializable
+data class AppUpdateDto(
+    val platform: String = "android",
+    @SerialName("application_id") val applicationId: String = "com.gitnote.app",
+    @SerialName("latest_version_code") val latestVersionCode: Int = 0,
+    @SerialName("latest_version_name") val latestVersionName: String = "",
+    @SerialName("min_supported_version_code") val minSupportedVersionCode: Int = 0,
+    @SerialName("force_update") val forceUpdate: Boolean = false,
+    @SerialName("apk_url") val apkUrl: String = "",
+    @SerialName("apk_fallback_url") val apkFallbackUrl: String? = null,
+    @SerialName("apk_size") val apkSize: Long = 0,
+    val sha256: String = "",
+    @SerialName("release_notes") val releaseNotes: String = "",
+    @SerialName("published_at") val publishedAt: String? = null,
+    @SerialName("release_url") val releaseUrl: String? = null,
+)
+
+@Serializable
 data class ReleasesData(val items: List<ReleaseDto> = emptyList())
 
 @Serializable

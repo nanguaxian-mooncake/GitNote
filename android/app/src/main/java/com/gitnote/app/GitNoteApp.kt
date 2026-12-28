@@ -17,10 +17,12 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.gitnote.app.core.common.ExternalLinks
 import com.gitnote.app.core.datastore.AppSettings
 import com.gitnote.app.core.designsystem.GitNoteTheme
 import com.gitnote.app.core.designsystem.LocalAppContainer
 import com.gitnote.app.core.designsystem.LocalToastState
+import com.gitnote.app.core.designsystem.appViewModel
 import com.gitnote.app.core.model.CardDto
 import com.gitnote.app.feature.activity.ActivityScreen
 import com.gitnote.app.feature.bookmarks.BookmarksScreen
@@ -29,6 +31,10 @@ import com.gitnote.app.feature.discover.DiscoverScreen
 import com.gitnote.app.feature.feed.FeedScreen
 import com.gitnote.app.feature.onboarding.OnboardingScreen
 import com.gitnote.app.feature.profile.ProfileScreen
+import com.gitnote.app.feature.update.UpdateDialog
+import com.gitnote.app.feature.update.UpdateViewModel
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.map
 import ui.feice.mochi.basic.MochiTabItem
@@ -104,6 +110,17 @@ private fun titleForRoute(route: String): String = when {
 private fun MainRoot(tabState: ui.feice.mochi.navigation.MochiTabScaffoldState) {
     val nav = rememberMochiNavigator("home")
     val toast = rememberMochiToastState()
+    val context = LocalContext.current
+    val updateVm = appViewModel<UpdateViewModel> {
+        UpdateViewModel(it.repository, it.appUpdateManager, it.settingsStore)
+    }
+    val updateState by updateVm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        updateVm.autoCheck()
+    }
+    LaunchedEffect(Unit) {
+        updateVm.messages.collect { message -> toast.show(message) }
+    }
     ProvideMochiOverscroll {
         CompositionLocalProvider(LocalToastState provides toast) {
             MochiNavHost(nav, modifier = Modifier.fillMaxSize()) { route ->
@@ -123,6 +140,23 @@ private fun MainRoot(tabState: ui.feice.mochi.navigation.MochiTabScaffoldState) 
                 } else {
                     HomeTabs(nav = nav, tabState = tabState)
                 }
+            }
+            if (updateState.dialogVisible && updateState.info != null) {
+                UpdateDialog(
+                    state = updateState,
+                    onDismiss = updateVm::dismissDialog,
+                    onUpdate = updateVm::startDownload,
+                    onCancelDownload = updateVm::cancelDownload,
+                    onInstall = updateVm::installUpdate,
+                    onRetry = updateVm::startDownload,
+                    onOpenBrowser = {
+                        val info = updateState.info
+                        val url = info?.apkFallbackUrl?.takeIf { it.isNotBlank() } ?: info?.releaseUrl
+                        if (!ExternalLinks.openUrl(context, url)) {
+                            toast.show("无法打开浏览器，请稍后重试")
+                        }
+                    },
+                )
             }
             MochiToastHost(toast)
         }
