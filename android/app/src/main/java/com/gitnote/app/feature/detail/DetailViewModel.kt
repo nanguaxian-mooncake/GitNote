@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitnote.app.core.model.CardDto
 import com.gitnote.app.core.model.CollectionDto
+import com.gitnote.app.core.model.ReadmeDto
 import com.gitnote.app.core.model.RepoDetailDto
 import com.gitnote.app.core.network.ApiResult
 import com.gitnote.app.data.GitNoteRepository
@@ -22,12 +23,16 @@ data class DetailUiState(
     val cachedCard: CardDto? = null,
     val fromCache: Boolean = false,
     val liked: Boolean = false,
+    val likePending: Boolean = false,
     val bookmarked: Boolean = false,
     val followed: Boolean = false,
+    val followPending: Boolean = false,
     val bookmarkCollectionIds: Set<String> = emptySet(),
     val collections: List<CollectionDto> = emptyList(),
     val collectionsLoading: Boolean = false,
-    val readmeText: String? = null,
+    val readme: ReadmeDto? = null,
+    val readmeRequestedLang: String = "zh",
+    val readmeLoadedLang: String? = null,
     val readmeLoading: Boolean = false,
     val readmeError: String = "",
 )
@@ -105,13 +110,16 @@ class DetailViewModel(
     }
 
     fun toggleLike() {
-        val target = !_state.value.liked
-        _state.update { it.copy(liked = target) }
+        val current = _state.value
+        if (current.likePending) return
+        val previous = current.liked
+        val target = !previous
+        _state.update { it.copy(liked = target, likePending = true) }
         viewModelScope.launch {
             when (val result = repository.setLike(repoId, target, "detail")) {
-                is ApiResult.Success -> _state.update { it.copy(liked = result.value) }
+                is ApiResult.Success -> _state.update { it.copy(liked = result.value, likePending = false) }
                 is ApiResult.Failure -> {
-                    _state.update { it.copy(liked = !target) }
+                    _state.update { it.copy(liked = previous, likePending = false) }
                     _messages.tryEmit("操作失败：${result.message}")
                 }
             }
@@ -119,16 +127,19 @@ class DetailViewModel(
     }
 
     fun toggleFollow() {
-        val target = !_state.value.followed
-        _state.update { it.copy(followed = target) }
+        val current = _state.value
+        if (current.followPending) return
+        val previous = current.followed
+        val target = !previous
+        _state.update { it.copy(followed = target, followPending = true) }
         viewModelScope.launch {
             when (val result = repository.setFollow(repoId, target, "detail")) {
                 is ApiResult.Success -> {
-                    _state.update { it.copy(followed = result.value) }
-                    _messages.tryEmit(if (result.value) "已关注项目更新" else "已取消关注")
+                    _state.update { it.copy(followed = result.value, followPending = false) }
+                    _messages.tryEmit(if (result.value) "已关注项目，可在动态页查看" else "已取消关注")
                 }
                 is ApiResult.Failure -> {
-                    _state.update { it.copy(followed = !target) }
+                    _state.update { it.copy(followed = previous, followPending = false) }
                     _messages.tryEmit("操作失败：${result.message}")
                 }
             }
@@ -172,21 +183,51 @@ class DetailViewModel(
         return result
     }
 
-    fun loadReadme() {
+    fun loadReadme(lang: String = _state.value.readmeRequestedLang, retry: Boolean = false, force: Boolean = false) {
+        val normalized = if (lang == "original") "original" else "zh"
         val current = _state.value
-        if (current.readmeLoading || current.readmeText != null) return
-        _state.update { it.copy(readmeLoading = true, readmeError = "") }
+        if (current.readmeLoading) return
+        if (!retry && !force && current.readme != null && current.readmeLoadedLang == normalized) return
+        _state.update {
+            it.copy(
+                readmeRequestedLang = normalized,
+                readmeLoading = true,
+                readmeError = "",
+            )
+        }
         viewModelScope.launch {
-            when (val result = repository.fetchReadme(owner, name)) {
+            when (val result = repository.fetchReadme(owner, name, normalized, retry)) {
                 is ApiResult.Success -> {
-                    val text = result.value.excerpt.ifBlank { result.value.summaryZh }
-                    _state.update { it.copy(readmeLoading = false, readmeText = text, readmeError = "") }
+                    val readme = result.value
+                    val display = readme.display
+                    val actualLang = if (display?.language == "zh" || display?.source == "native_zh" || display?.source == "ai_translation") "zh" else "original"
+                    _state.update {
+                        it.copy(
+                            readme = readme,
+                            readmeLoadedLang = actualLang,
+                            readmeLoading = false,
+                            readmeError = "",
+                        )
+                    }
                 }
-                is ApiResult.Failure -> _state.update {
-                    it.copy(readmeLoading = false, readmeError = result.message)
+                is ApiResult.Failure -> {
+                    _state.update {
+                        it.copy(
+                            readmeLoading = false,
+                            readmeError = result.message,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    fun selectReadmeLanguage(lang: String) {
+        loadReadme(lang = lang, retry = false, force = false)
+    }
+
+    fun retryReadme() {
+        loadReadme(lang = _state.value.readmeRequestedLang, retry = true, force = true)
     }
 
     fun recordRead(dwellMs: Long) {

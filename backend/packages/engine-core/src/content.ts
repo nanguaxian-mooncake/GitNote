@@ -314,6 +314,25 @@ export async function buildContentFingerprint(parts: {
   );
 }
 
+function truncateAtBoundary(input: string, maxChars: number): string {
+  const text = input.replace(/\s+/g, ' ').trim();
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 1) return text.slice(0, maxChars);
+  const head = text.slice(0, maxChars - 1);
+  const boundary = Math.max(
+    head.lastIndexOf(' '),
+    head.lastIndexOf('，'),
+    head.lastIndexOf('。'),
+    head.lastIndexOf('；'),
+    head.lastIndexOf('、'),
+    head.lastIndexOf('：'),
+    head.lastIndexOf(','),
+    head.lastIndexOf(';'),
+  );
+  const cut = boundary >= Math.floor((maxChars - 1) * 0.55) ? head.slice(0, boundary) : head;
+  return `${cut.trimEnd()}…`;
+}
+
 export function buildTemplateContent(input: AiContentInput): { normalized: NormalizedContent; raw: AiContentOutput } {
   const [owner, nameFromFull] = input.repo.full_name.split('/');
   const name = nameFromFull || input.repo.full_name;
@@ -322,10 +341,10 @@ export function buildTemplateContent(input: AiContentInput): { normalized: Norma
   const category = CATEGORY_BY_SLUG[categorySlug] ?? CATEGORY_BY_SLUG[DEFAULT_CATEGORY_SLUG];
   const safeDesc = sanitizeUntrustedText(input.repo.description ?? '', 120).replace(/\s+/g, ' ');
   const title = `${name}：${category.nameZh}开源项目`.slice(0, CONTENT_LIMITS.titleZh);
-  const tagline = (safeDesc || `${language} 开源项目`).slice(0, CONTENT_LIMITS.taglineZh);
+  const tagline = truncateAtBoundary(safeDesc || `${language} 开源项目`, CONTENT_LIMITS.taglineZh);
   const pushed = input.repo.pushed_at ? input.repo.pushed_at.slice(0, 10) : '未知';
   const summaryRaw = `${name} 是 ${owner ?? '开源社区'} 维护的一个${language}开源项目。${safeDesc ? `项目简介：${safeDesc}。` : ''}${input.repo.license_spdx ? `采用 ${input.repo.license_spdx} 许可证。` : ''}当前获得 ${input.repo.stars} Star、${input.repo.forks} Fork，最近推送时间为 ${pushed}。以上信息来自仓库元数据，待人工或 AI 进一步补充。`;
-  const summary = summaryRaw.slice(0, CONTENT_LIMITS.summaryZh);
+  const summary = summaryRaw.length <= CONTENT_LIMITS.summaryZh ? summaryRaw : truncateAtBoundary(summaryRaw, CONTENT_LIMITS.summaryZh);
   const features = [
     { name: '开源实现', detail: `使用 ${language} 编写，源码公开可查` },
     { name: '社区认可', detail: `获得 ${input.repo.stars} Star、${input.repo.forks} Fork` },
@@ -338,7 +357,7 @@ export function buildTemplateContent(input: AiContentInput): { normalized: Norma
     if (topics.length >= 8) break;
   }
   const techStack = [input.repo.language, ...input.repo.topics].filter((item): item is string => Boolean(item)).slice(0, 4);
-  const highlights = [safeDesc ? safeDesc.slice(0, CONTENT_LIMITS.highlight) : `${input.repo.stars} Star 开源项目`, `${language} 技术栈`].slice(0, 4);
+  const highlights = [safeDesc ? truncateAtBoundary(safeDesc, CONTENT_LIMITS.highlight) : `${input.repo.stars} Star 开源项目`, `${language} 技术栈`].slice(0, 4);
   const useCases = ['学习项目实现与代码组织', '作为同类开源工具的选型参考'];
   const audience = [`${language} 开发者`, '开源项目爱好者'];
   const evidence = [

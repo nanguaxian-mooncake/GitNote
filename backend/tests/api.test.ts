@@ -345,6 +345,10 @@ test('API: detail, sub-resources, viewer state, cache headers, and cover SVG', a
   assert.equal(data.readme.has_excerpt, true);
   assert.equal(data.viewer.bookmarked, false);
   assert.ok(data.scores.quality >= 55);
+  assert.ok(data.scores.weights.value > 0);
+  assert.ok(data.scores.explanations.quality.includes('综合质量'));
+  assert.ok(data.scores.explanations.value.includes('实用价值'));
+  assert.equal(data.scores.formula_notes.length > 0, true);
   assert.ok(data.similar.length >= 2);
   assert.ok(data.similar.every((item: { repo_id: string }) => item.repo_id !== ids.notely));
 

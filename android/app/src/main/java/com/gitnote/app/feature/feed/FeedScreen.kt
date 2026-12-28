@@ -128,7 +128,7 @@ fun FeedScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         when {
             state.loadingInitial && state.items.isEmpty() -> {
-                FeedSkeleton(topPadding = topInset + 68.dp)
+                FeedSkeleton(topPadding = topInset + 72.dp)
             }
             state.error.isNotEmpty() && state.items.isEmpty() -> {
                 Box(
@@ -169,13 +169,13 @@ fun FeedScreen(
                         .fillMaxSize()
                         .mochiRefreshHold(refreshState),
                     contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
+                        start = 10.dp,
+                        end = 10.dp,
                         top = topInset + 72.dp,
                         bottom = bottomPadding + 12.dp,
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalItemSpacing = 10.dp,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalItemSpacing = 8.dp,
                 ) {
                     itemsIndexed(
                         items = state.items,
@@ -270,13 +270,13 @@ private fun FeedSkeleton(topPadding: androidx.compose.ui.unit.Dp) {
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
-            .padding(start = 12.dp, end = 12.dp, top = topPadding),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = 10.dp, end = 10.dp, top = topPadding),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         rows.forEach { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 RepoCardSkeleton(aspect = pair[0], modifier = Modifier.weight(1f))
                 RepoCardSkeleton(aspect = pair[1], modifier = Modifier.weight(1f))

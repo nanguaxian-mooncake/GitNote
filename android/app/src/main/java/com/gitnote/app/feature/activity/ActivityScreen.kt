@@ -47,7 +47,7 @@ fun ActivityScreen(
 
     MochiLazyLargeTitleScaffold(
         title = "动态",
-        subtitle = "关注项目的新版本与重要更新",
+        subtitle = "集中查看你关注的项目",
         listState = listState,
         onRefresh = { vm.refreshNow() },
     ) {
@@ -73,7 +73,7 @@ fun ActivityScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         EmptyStateView(
                             title = "还没有关注的项目",
-                            message = "在项目详情页点击「关注更新」，这里会展示你关注的项目；后续版本将聚合新版本与重要动态。",
+                            message = "在项目详情页点击「关注」，这里会展示你关注的项目；版本更新请前往项目 GitHub 页面查看。",
                             iconName = "bell",
                             actionLabel = "去首页看看",
                             onAction = onGoFeed,
@@ -104,6 +104,14 @@ fun ActivityScreen(
                             color = MochiTheme.colorScheme.onSurface,
                         )
                     }
+                }
+                item(key = "activity_hint") {
+                    Text(
+                        text = "这里按关注时间展示项目列表；GitNote 当前不发送推送通知，更新信息以 GitHub 仓库页面为准。",
+                        style = MochiTheme.textStyles.labelSmall,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp),
+                    )
                 }
                 items(items = state.items, key = { it.repoId }) { card ->
                     RepoRow(

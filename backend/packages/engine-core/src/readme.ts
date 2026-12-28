@@ -247,3 +247,64 @@ export function parseReadmeSafe(markdown: string, ctx: { owner?: string; repo?: 
     };
   }
 }
+
+export type ReadmeLanguage = 'zh' | 'en' | 'other' | 'unknown';
+
+export interface ReadmeLanguageInfo {
+  language: ReadmeLanguage;
+  cjk: number;
+  latinWords: number;
+}
+
+/**
+ * Heuristic language detection on prose only. Code, URLs and badge markup are removed first
+ * so that English code/URLs do not make a Chinese README look bilingual.
+ */
+export function detectReadmeLanguage(markdown: string): ReadmeLanguageInfo {
+  const prose = stripCodeBlocks(markdown)
+    .replace(/^\s{0,3}\[[^\]]+\]:\s*\S+.*$/gm, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ');
+  const cjk = (prose.match(/[\u3400-\u9fff]/g) ?? []).length;
+  const latinWords = (prose.match(/[A-Za-z]{2,}/g) ?? []).length;
+  let language: ReadmeLanguage;
+  if (cjk >= 60 && cjk >= latinWords * 1.5) language = 'zh';
+  else if (cjk >= 20 && cjk * 2 >= latinWords) language = 'zh';
+  else if (latinWords >= 20 && cjk < 30) language = 'en';
+  else if (latinWords > 0) language = 'other';
+  else language = 'unknown';
+  return { language, cjk, latinWords };
+}
+
+export function isChineseReadme(markdown: string): boolean {
+  return detectReadmeLanguage(markdown).language === 'zh';
+}
+
+const NATIVE_CHINESE_CANDIDATES = [
+  /^readme[._-]?zh(?:[-_.]?(?:cn|hans|chinese))?\.(?:md|markdown|mdown|txt)$/i,
+  /^readme[._-]?(?:cn|hans|chinese)\.(?:md|markdown|mdown|txt)$/i,
+  /^readme\.chinese\.(?:md|markdown)$/i,
+  /(^|\/)docs\/readme[._-]?zh(?:[-_.]?(?:cn|hans))?\.(?:md|markdown)$/i,
+];
+
+/** Pick a native Chinese README path from repository file paths, preferring root-level files. */
+export function pickNativeChineseReadmePath(paths: string[]): string | null {
+  const normalized = paths
+    .map((path) => path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, ''))
+    .filter((path) => path.length > 0 && path.length < 120);
+  const matches: { path: string; score: number; index: number }[] = [];
+  normalized.forEach((path, index) => {
+    const lower = path.toLowerCase();
+    const fileName = lower.split('/').pop() ?? lower;
+    if (!NATIVE_CHINESE_CANDIDATES.some((pattern) => pattern.test(fileName) || pattern.test(lower))) return;
+    const depth = lower.split('/').length - 1;
+    const hasRegion = /zh[-_.]?(cn|hans)/i.test(fileName);
+    const hasDot = fileName.includes('.');
+    const score = depth * 10 + (hasDot ? 0 : 2) + (hasRegion ? 0 : 1);
+    matches.push({ path, score, index });
+  });
+  matches.sort((a, b) => a.score - b.score || a.index - b.index);
+  return matches[0]?.path ?? null;
+}

@@ -3,6 +3,9 @@
   "name": "gitnote-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  "ai": {
+    "binding": "AI"
+  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -12,6 +15,11 @@
     }
   ],
   "vars": {
-    "APP_ENV": "production"
+    "APP_ENV": "production",
+    "WORKERS_AI_MODEL": "@cf/qwen/qwen3.8-27b",
+    "README_TRANSLATE_ENABLED": "1",
+    "README_TRANSLATE_DAILY_LIMIT": "60",
+    "README_TRANSLATE_MAX_CHARS": "3600",
+    "README_TRANSLATE_CHUNKS": "8"
   }
 }

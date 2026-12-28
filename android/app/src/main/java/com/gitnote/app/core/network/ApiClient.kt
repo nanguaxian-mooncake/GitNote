@@ -266,8 +266,17 @@ class ApiClient(
         return request(RepoDetailDto.serializer(), "GET", "/v1/repos/$owner/$name", authenticated = true)
     }
 
-    suspend fun readme(owner: String, name: String): ApiResult<ReadmeDto> {
-        return request(ReadmeDto.serializer(), "GET", "/v1/repos/$owner/$name/readme", authenticated = false)
+    suspend fun readme(owner: String, name: String, lang: String? = "zh", retry: Boolean = false): ApiResult<ReadmeDto> {
+        return request(
+            ReadmeDto.serializer(),
+            "GET",
+            "/v1/repos/$owner/$name/readme",
+            query = mapOf(
+                "lang" to lang,
+                "retry" to if (retry) "1" else null,
+            ),
+            authenticated = false,
+        )
     }
 
     suspend fun releases(owner: String, name: String): ApiResult<List<ReleaseDto>> {

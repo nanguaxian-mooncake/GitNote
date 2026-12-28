@@ -46,6 +46,38 @@ export interface ImageProbeResult {
   reason?: string;
 }
 
+interface GitHubContentFile {
+  path?: string;
+  sha?: string;
+  content?: string;
+  encoding?: string;
+  size?: number;
+  type?: string;
+}
+
+export interface GitHubContentEntry {
+  name?: string;
+  path?: string;
+  type?: string;
+}
+
+function decodeContentFile(data: GitHubContentFile | null): ReadmePayload | null {
+  if (!data || data.type === 'dir') return null;
+  let text = '';
+  if (data.content) {
+    const encoded = data.content.replace(/\s+/g, '');
+    if (data.encoding === 'base64' || !data.encoding) {
+      const binary = atob(encoded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    } else {
+      text = data.content;
+    }
+  }
+  return { path: data.path ?? null, sha: data.sha ?? null, text, bytes: data.size ?? new TextEncoder().encode(text).length };
+}
+
 export class GitHubClient {
   readonly token: string | null;
   readonly fetchImpl: typeof fetch;
@@ -130,28 +162,37 @@ export class GitHubClient {
   }
 
   async getReadme(owner: string, name: string): Promise<ReadmePayload | null> {
-    let result: { data: { path?: string; sha?: string; content?: string; encoding?: string; size?: number } | null };
+    let result: { data: GitHubContentFile | null };
     try {
-      result = await this.apiRequest<{ path?: string; sha?: string; content?: string; encoding?: string; size?: number } | null>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/readme`, 'github_core');
+      result = await this.apiRequest<GitHubContentFile | null>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/readme`, 'github_core');
     } catch (error) {
       if (error instanceof GitHubError && error.status === 404) return null;
       throw error;
     }
-    const data = result.data;
-    if (!data) return null;
-    let text = '';
-    if (data.content) {
-      const encoded = data.content.replace(/\s+/g, '');
-      if (data.encoding === 'base64' || !data.encoding) {
-        const binary = atob(encoded);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-      } else {
-        text = data.content;
-      }
+    return decodeContentFile(result.data);
+  }
+
+  async listRootContents(owner: string, name: string, ref?: string | null): Promise<GitHubContentEntry[]> {
+    const search = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+    try {
+      const result = await this.apiRequest<GitHubContentEntry[] | GitHubContentEntry>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents${search}`, 'github_core');
+      return Array.isArray(result.data) ? result.data : [];
+    } catch (error) {
+      if (error instanceof GitHubError && (error.status === 404 || error.status === 403)) return [];
+      throw error;
     }
-    return { path: data.path ?? null, sha: data.sha ?? null, text, bytes: data.size ?? new TextEncoder().encode(text).length };
+  }
+
+  async getFile(owner: string, name: string, path: string, ref?: string | null): Promise<ReadmePayload | null> {
+    const encodedPath = path.split('/').map((part) => encodeURIComponent(part)).join('/');
+    const search = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+    try {
+      const result = await this.apiRequest<GitHubContentFile | null>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodedPath}${search}`, 'github_core');
+      return decodeContentFile(result.data);
+    } catch (error) {
+      if (error instanceof GitHubError && (error.status === 404 || error.status === 403)) return null;
+      throw error;
+    }
   }
 
   async getReleases(owner: string, name: string, perPage = 10): Promise<GitHubRelease[]> {

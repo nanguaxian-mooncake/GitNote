@@ -159,6 +159,10 @@ data class ScoresDto(
     val growth: Float = 0f,
     val presentation: Float = 0f,
     val eligibility: String = "publish",
+    val weights: Map<String, Float> = emptyMap(),
+    val thresholds: Map<String, Float> = emptyMap(),
+    @SerialName("formula_notes") val formulaNotes: String? = null,
+    val explanations: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -213,6 +217,7 @@ data class RepoDetailDto(
     @SerialName("repo_id") val repoId: String,
     @SerialName("full_name") val fullName: String,
     @SerialName("html_url") val htmlUrl: String,
+    @SerialName("default_branch") val defaultBranch: String? = null,
     val owner: OwnerDto,
     val description: String? = null,
     val license: LicenseDto? = null,
@@ -229,6 +234,45 @@ data class RepoDetailDto(
 )
 
 @Serializable
+data class ReadmeLanguageDto(
+    val code: String = "",
+    val label: String = "",
+    val source: String = "",
+    val available: Boolean = true,
+)
+
+@Serializable
+data class ReadmeNativeChineseDto(
+    val path: String? = null,
+    val sha256: String? = null,
+)
+
+@Serializable
+data class ReadmeDisplayDto(
+    val language: String = "",
+    val source: String = "",
+    @SerialName("source_label") val sourceLabel: String = "",
+    val markdown: String = "",
+    val partial: Boolean = false,
+    val provider: String? = null,
+    @SerialName("model_id") val modelId: String? = null,
+    @SerialName("fallback_reason") val fallbackReason: String? = null,
+)
+
+@Serializable
+data class ReadmeTranslationDto(
+    @SerialName("requested_language") val requestedLanguage: String? = null,
+    val status: String = "",
+    @SerialName("target_language") val targetLanguage: String? = null,
+    @SerialName("error_code") val errorCode: String? = null,
+    val retryable: Boolean = false,
+    val partial: Boolean = false,
+    @SerialName("chunks_translated") val chunksTranslated: Int = 0,
+    @SerialName("chunks_total") val chunksTotal: Int = 0,
+    @SerialName("strategy_version") val strategyVersion: String? = null,
+)
+
+@Serializable
 data class ReadmeDto(
     @SerialName("repo_id") val repoId: String? = null,
     @SerialName("summary_zh") val summaryZh: String = "",
@@ -237,6 +281,15 @@ data class ReadmeDto(
     val path: String? = null,
     val bytes: Int? = null,
     @SerialName("html_allowed") val htmlAllowed: Boolean = false,
+    val markdown: String = "",
+    @SerialName("source_language") val sourceLanguage: String = "",
+    @SerialName("source_path") val sourcePath: String? = null,
+    val branch: String? = null,
+    @SerialName("native_chinese") val nativeChinese: ReadmeNativeChineseDto? = null,
+    val languages: List<ReadmeLanguageDto> = emptyList(),
+    val display: ReadmeDisplayDto? = null,
+    val translation: ReadmeTranslationDto? = null,
+    val retryable: Boolean = false,
 )
 
 @Serializable

@@ -85,6 +85,14 @@ class TextFormatTest {
     }
 
     @Test
+    fun formatDate_formats_iso_dates_in_utc_shape() {
+        assertEquals("2026-12-28", TextFormat.formatDate("2026-12-28T03:00:00Z"))
+        assertEquals("2026-12-27", TextFormat.formatDate("2026-12-27"))
+        assertEquals("", TextFormat.formatDate(null))
+        assertEquals("", TextFormat.formatDate("bad"))
+    }
+
+    @Test
     fun excerptLines_truncates_on_limit() {
         assertEquals("", TextFormat.excerptLines(null, 10))
         assertEquals("", TextFormat.excerptLines("   ", 10))

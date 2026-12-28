@@ -135,6 +135,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.4.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.4.0")
     implementation("io.coil-kt.coil3:coil-svg:3.4.0")
+    implementation("io.coil-kt.coil3:coil-gif:3.4.0")
     implementation("io.github.feice11:mochi-compose:0.8.1")
     implementation("io.github.feice11:mochi-icons:0.8.1")
 

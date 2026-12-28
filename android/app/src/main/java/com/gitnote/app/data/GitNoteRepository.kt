@@ -176,7 +176,7 @@ class GitNoteRepository(
         return result
     }
 
-    suspend fun fetchReadme(owner: String, name: String): ApiResult<ReadmeDto> = api.readme(owner, name)
+    suspend fun fetchReadme(owner: String, name: String, lang: String = "zh", retry: Boolean = false): ApiResult<ReadmeDto> = api.readme(owner, name, lang, retry)
 
     suspend fun fetchReleases(owner: String, name: String): ApiResult<List<ReleaseDto>> = api.releases(owner, name)
 

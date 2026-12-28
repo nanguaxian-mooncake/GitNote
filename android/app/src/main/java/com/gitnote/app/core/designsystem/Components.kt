@@ -255,7 +255,7 @@ fun RepoCard(
                     )
                 }
             }
-            Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
                 Text(
                     text = card.titleZh,
                     style = MochiTheme.textStyles.titleMedium,
@@ -264,16 +264,16 @@ fun RepoCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (card.taglineZh.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = card.taglineZh,
                         style = MochiTheme.textStyles.footnote,
                         color = colors.onSurfaceVariant,
-                        maxLines = 3,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(7.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -334,7 +334,7 @@ fun RepoRow(
                     text = card.titleZh,
                     style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))

@@ -21,7 +21,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
   <tr>
     <td align="center"><img src="docs/screenshots/04-search.png" width="250" alt="搜索项目"><br><sub>搜索 · 关键词查找项目</sub></td>
     <td align="center"><img src="docs/screenshots/05-bookmarks.png" width="250" alt="收藏页"><br><sub>收藏 · 收藏夹管理</sub></td>
-    <td align="center"><img src="docs/screenshots/06-activity.png" width="250" alt="动态页关注项目"><br><sub>动态 · 关注的项目更新</sub></td>
+    <td align="center"><img src="docs/screenshots/06-activity.png" width="250" alt="动态页关注项目"><br><sub>动态 · 关注的项目列表</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/07-profile.png" width="250" alt="我的页面与主题设置"><br><sub>我的 · 统计、主题与隐私</sub></td>
@@ -44,10 +44,11 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ### 看懂一个项目
 
-- **项目详情**：多图轮播、中文标题与简介、Star / Fork / 语言 / 贡献者统计、Star 增长与质量分布、许可证与外部链接（GitHub、README、Releases、官网）。
-- **安全 README**：README 以纯文本方式展示，不执行其中的 HTML 或脚本，只展示可信边界内的内容。
-- **更新与相似项目**：查看项目 Releases、相似项目推荐，关注项目后可跟踪新版本与重要更新。
-- **点赞 / 收藏 / 分享 / 关注**：底部工具栏一键操作；收藏时可保存到默认收藏夹或自定义收藏夹。
+- **项目详情**：多图轮播、完整标题与中文简介、Star / Fork / 语言 / 贡献者统计、Star 增长与质量分布（含权重与评分解释）、许可证与外部链接（GitHub、README、Releases、官网）。
+- **README Markdown 阅读**：以原生 Markdown 渲染标题、列表、任务项、表格、引用、代码块（可复制）、链接与图片；HTML 只保留安全文本、图片与链接，不执行脚本；长文默认折叠部分内容并可展开，图片可点击查看原图。
+- **README 中文显示**：优先使用仓库自带的中文 README（如 `README.zh-CN.md`）；原始 README 为英文或其他语言时，按需调用服务端 AI 翻译为中文并缓存，支持「中文 / 原文」切换；翻译失败、额度用尽或未配置时回退原文并明确提示，不伪造译文。
+- **更新与相似项目**：查看项目 Releases（含空态与正文展开）、相似项目推荐（排除当前项目）；关注项目后可在动态页集中查看，当前不发送推送通知，版本更新以 GitHub 仓库为准。
+- **点赞 / 收藏 / 分享 / 关注**：底部工具栏一键操作，状态失败可回滚；收藏时可保存到默认收藏夹或自定义收藏夹；分享调用系统分享面板。
 
 ### 搜索与筛选
 
@@ -58,7 +59,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 ### 收藏与持续追踪
 
 - **收藏夹**：默认收藏夹 + 自定义收藏夹，支持新建、重命名、删除与按收藏夹查看。
-- **动态**：集中查看已关注项目与更新提醒。
+- **动态**：集中查看已关注的项目列表；当前不发送更新推送通知，项目更新请以 GitHub 仓库页面为准。
 - **我的**：匿名昵称修改、收藏 / 喜欢 / 关注 / 兴趣统计、浏览历史管理、缓存清理与清除全部个人数据。
 
 ### 隐私与个性化
@@ -84,7 +85,7 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 
 ## 技术概览
 
-- **Android**：Kotlin、Jetpack Compose、Mochi Compose 设计系统、OkHttp、kotlinx.serialization、Coil、DataStore、SQLite 离线缓存、Android Keystore 会话存储。
+- **Android**：Kotlin、Jetpack Compose、Mochi Compose 设计系统、OkHttp、kotlinx.serialization、Coil（含 GIF）、DataStore、SQLite 离线缓存、Android Keystore 会话存储、自定义 Markdown 解析/渲染。
 - **后端**：Cloudflare Workers + D1；API Worker 处理 `/v1/*`、匿名认证、内容、收藏、偏好与事件；Engine Worker 负责发现任务、内容加工与 Workers AI 中文整理。
 - **边缘入口**：Cloudflare Pages Functions + Service Binding 固定转发到 API Worker，不复制业务代码、不经过 `workers.dev`；当前通过自定义域 `https://gitnote.pwapi.cn` 提供 HTTPS 入口。
 - **API 协议**：统一响应包络 `{ data, meta }` / `{ error }`，请求体上限 64KB，支持 ETag 缓存与匿名会话 token。
@@ -110,6 +111,8 @@ GitNote 是一个面向中文用户的 GitHub 开源项目发现与收藏应用�
 - Release 暂未开启代码混淆（后续版本改进）。
 - 搜索优先返回后端已收录并发布的中文项目目录；本地结果不足时，会通过 GitHub 实时搜索兜底补充结果（结果缓存并受限流影响）。实时兜底结果只有 GitHub 原始信息，首次点击详情时会按需抓取并生成模板中文详情后进入本地目录，之后可正常点赞、收藏与关注；它们不会立即拥有 AI 精修摘要与实拍封面。
 - 首页推荐来自后端已发布目录，不是 GitHub 全站实时榜单；新项目由后端发现任务持续补充。
+- README 中文 AI 翻译依赖服务端 AI 服务与免费额度：当前使用 Cloudflare Workers AI 免费计划（每日 10,000 neurons），额度耗尽、限流或上游不可用时会回退原文并提示原因；翻译结果按原文 SHA-256 缓存，原文变化后重新生成。翻译按结构分块处理（默认最多 8 块、约 3600 字符，单日翻译次数有上限），超长 README 可能仅翻译前部并标记为未完成，机器翻译质量以原文为准。
+- 当前本地最新构建已包含 README Markdown/中文翻译与详情页/首页优化（构建信息与校验值见 Android 文档）；GitHub Releases 上的安装包是否已更新，请以 Release 发布说明为准。
 - 项目内容由公开 GitHub 信息与 AI/模板整理生成，仅供发现与参考；具体以项目官方仓库为准。如项目作者希望下架内容，可通过 Issue 联系处理。
 
 ---

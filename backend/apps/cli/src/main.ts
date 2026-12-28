@@ -406,6 +406,15 @@ async function cmdServe(dbPath: string, args: ParsedArgs): Promise<void> {
       GITHUB_SEARCH_FALLBACK: process.env.GITHUB_SEARCH_FALLBACK,
       GITHUB_SEARCH_CACHE_TTL_SECONDS: process.env.GITHUB_SEARCH_CACHE_TTL_SECONDS,
       GITHUB_SEARCH_TIMEOUT_MS: process.env.GITHUB_SEARCH_TIMEOUT_MS,
+      DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
+      DEEPSEEK_MODEL: process.env.DEEPSEEK_MODEL,
+      DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL,
+      WORKERS_AI_MODEL: process.env.WORKERS_AI_MODEL,
+      AI_PROVIDER: process.env.AI_PROVIDER,
+      README_TRANSLATE_ENABLED: process.env.README_TRANSLATE_ENABLED,
+      README_TRANSLATE_DAILY_LIMIT: process.env.README_TRANSLATE_DAILY_LIMIT,
+      README_TRANSLATE_MAX_CHARS: process.env.README_TRANSLATE_MAX_CHARS,
+      README_TRANSLATE_CHUNKS: process.env.README_TRANSLATE_CHUNKS,
     },
   });
   const server = createServer(async (req, res) => {

@@ -26,6 +26,8 @@ export async function setupDb(now: number = FIXED_NOW): Promise<NodeSqliteD1> {
 export interface RepoFixture {
   repo: GitHubRepo;
   readme?: string;
+  readmePath?: string;
+  files?: Record<string, string>;
   releases?: GitHubRelease[];
   contributors?: GitHubContributor[];
   ogImage?: string | null;
@@ -191,7 +193,26 @@ export class MockGitHub {
     const fixture = this.fixtures.get(`${owner}/${name}`.toLowerCase());
     if (!fixture) return null;
     const text = fixture.readme ?? '';
-    return { path: 'README.md', sha: `sha-${fixture.repo.id}`, text, bytes: new TextEncoder().encode(text).length };
+    const path = fixture.readmePath ?? 'README.md';
+    return { path, sha: `sha-${fixture.repo.id}-default`, text, bytes: new TextEncoder().encode(text).length };
+  }
+
+  async listRootContents(owner: string, name: string): Promise<{ name?: string; path?: string; type?: string }[]> {
+    this.throwIfFailed('listRootContents');
+    const fixture = this.fixtures.get(`${owner}/${name}`.toLowerCase());
+    if (!fixture) return [];
+    const paths = new Set<string>([fixture.readmePath ?? 'README.md', ...Object.keys(fixture.files ?? {})]);
+    return [...paths].map((path) => ({ name: path.split('/').pop(), path, type: 'file' }));
+  }
+
+  async getFile(owner: string, name: string, path: string): Promise<ReadmePayload | null> {
+    this.throwIfFailed('getFile');
+    const fixture = this.fixtures.get(`${owner}/${name}`.toLowerCase());
+    if (!fixture) return null;
+    const files = fixture.files ?? {};
+    const text = path in files ? files[path]! : path === (fixture.readmePath ?? 'README.md') ? fixture.readme ?? '' : null;
+    if (text === null) return null;
+    return { path, sha: `sha-${fixture.repo.id}-${path}`, text, bytes: new TextEncoder().encode(text).length };
   }
 
   async getReleases(owner: string, name: string): Promise<GitHubRelease[]> {

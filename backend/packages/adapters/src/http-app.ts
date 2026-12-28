@@ -39,6 +39,8 @@ import {
 } from './api-store.ts';
 import type { AuthContext, GitHubFallbackClient } from './api-store.ts';
 import { GitHubClient } from './github.ts';
+import { createAiProviders } from './ai.ts';
+import type { AiProvider } from './ai.ts';
 import {
   approveContent,
   claimTask,
@@ -69,6 +71,21 @@ export interface ApiEnv {
   GITHUB_SEARCH_FALLBACK?: string;
   GITHUB_SEARCH_CACHE_TTL_SECONDS?: string | number;
   GITHUB_SEARCH_TIMEOUT_MS?: string | number;
+  AI?: { run: (model: string, inputs: Record<string, unknown>) => Promise<unknown> };
+  WORKERS_AI_MODEL?: string;
+  DEEPSEEK_API_KEY?: string;
+  DEEPSEEK_MODEL?: string;
+  DEEPSEEK_BASE_URL?: string;
+  AI_PROVIDER?: string;
+  README_TRANSLATE_ENABLED?: string | boolean;
+  README_TRANSLATE_DAILY_LIMIT?: string | number;
+  README_TRANSLATE_MAX_CHARS?: string | number;
+  README_TRANSLATE_CHUNKS?: string | number;
+  translator?: AiProvider | null;
+  dailyLimit?: number;
+  maxChars?: number;
+  maxChunks?: number;
+  fetchImpl?: typeof fetch;
   github?: GitHubFallbackClient;
   now?: () => number;
 }
@@ -108,6 +125,25 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
   const githubFallback: GitHubFallbackClient | null = fallbackDisabled
     ? null
     : env.github ?? (env.GITHUB_TOKEN ? new GitHubClient({ token: env.GITHUB_TOKEN, timeoutMs: fallbackTimeoutMs }) : null);
+  const translateDisabled = env.README_TRANSLATE_ENABLED === false || env.README_TRANSLATE_ENABLED === '0' || env.README_TRANSLATE_ENABLED === 'false';
+  const translationTranslator: AiProvider | null =
+    env.translator !== undefined
+      ? env.translator
+      : translateDisabled
+        ? null
+        : createAiProviders({
+            AI: env.AI,
+            WORKERS_AI_MODEL: env.WORKERS_AI_MODEL,
+            DEEPSEEK_API_KEY: env.DEEPSEEK_API_KEY,
+            DEEPSEEK_MODEL: env.DEEPSEEK_MODEL,
+            DEEPSEEK_BASE_URL: env.DEEPSEEK_BASE_URL,
+            AI_PROVIDER: env.AI_PROVIDER,
+            fetchImpl: env.fetchImpl,
+            now: nowFn,
+          }).translators[0] ?? null;
+  const readmeDailyLimit = Number(env.dailyLimit ?? env.README_TRANSLATE_DAILY_LIMIT ?? 60);
+  const readmeMaxChars = Number(env.maxChars ?? env.README_TRANSLATE_MAX_CHARS ?? 3600);
+  const readmeMaxChunks = Number(env.maxChunks ?? env.README_TRANSLATE_CHUNKS ?? 8);
 
   function makeRequestId(): string {
     return `req_${ulid(nowFn())}`;
@@ -448,8 +484,22 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
             if (!GITHUB_NAME_RE.test(owner) || !GITHUB_NAME_RE.test(repo)) throw new ApiError('INVALID_REQUEST', '仓库名称格式错误', 400);
             const sub = segments[4]!;
             if (sub === 'readme') {
-              const data = await getRepoReadme(db, owner, repo);
-              return cachedJson(request, data, {}, requestId, 'public, max-age=300', true);
+              const lang = url.searchParams.get('lang');
+              const retry = url.searchParams.get('retry') === '1' || url.searchParams.get('retry') === 'true';
+              const data = await getRepoReadme(db, owner, repo, now, {
+                lang,
+                retry,
+                github: githubFallback,
+                translator: translationTranslator,
+                translateDisabled,
+                dailyLimit: Number.isFinite(readmeDailyLimit) ? readmeDailyLimit : 60,
+                maxChars: Number.isFinite(readmeMaxChars) ? readmeMaxChars : 3600,
+                maxChunks: Number.isFinite(readmeMaxChunks) ? readmeMaxChunks : 8,
+              });
+              const display = (data.display ?? {}) as { source?: string };
+              const degraded = display.source === 'original_fallback' || display.source === 'fallback_excerpt' || display.source === 'empty';
+              const cacheControl = lang ? (degraded ? 'private, no-store' : 'public, max-age=120') : 'public, max-age=300';
+              return cachedJson(request, data, {}, requestId, cacheControl, !degraded);
             }
             if (sub === 'releases') {
               const list = await getRepoReleases(db, owner, repo);

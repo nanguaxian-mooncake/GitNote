@@ -227,6 +227,20 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 | Android 15 模拟器验证（临时 AVD，已清理） | 使用本机 `system-images;android-35;google_apis;x86_64` 创建临时 AVD，安装签名 Release；软件渲染冷启动 `TotalTime=3603ms`（模拟器软件渲染，不作为性能基线）；匿名登录在 D1 新增用户/会话；选择“仅浏览，不参与统计”并跳过兴趣后信息流正常加载，D1 `analytics_enabled=0`、`onboarding_topics_json=[]`；测试后已删除临时 AVD 与测试用户 |
 | Release 同签名覆盖升级 | 旧占位地址 Release 与当前 Release 证书均为 `5fce0090...a165c43`；在真机上依次 `adb install -r` 旧包、再 `adb install -r` 当前包均成功，无需卸载/清数据，安装后版本与包状态正常（未启动 App，D1 保持 2 个既有用户） |
 
+### 7.3 UI/README 优化与翻译上线记录（2026-12-28）
+
+| 项目 | 结果 |
+| --- | --- |
+| D1 迁移 | 远程 D1 已应用 `0004_readme_content.sql`（原始 README Markdown、语言、原生中文文件与翻译缓存/每日用量表）；既有表数据保留 |
+| API Worker 部署 | 最新版本 `31653658-65fc-4ca0-86cc-6c8560367a95`；新增 Workers AI binding `AI` 与 vars `WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b`、`README_TRANSLATE_ENABLED=1`、`README_TRANSLATE_DAILY_LIMIT=60`、`README_TRANSLATE_MAX_CHARS=3600`、`README_TRANSLATE_CHUNKS=8`；未新增付费资源 |
+| Engine Worker 部署 | 最新版本 `be82da1c-9a16-4905-b5e1-07fbcd66b022`；保存原始 README 与原生中文候选、模板字段边界截断；Cron 配置不变 |
+| 后端测试 | `npx tsc --noEmit` 通过；`npm test` 57 项通过（新增 `tests/readme.test.ts` 7 项） |
+| 生产 README 验证 | `krahets/hello-algo`：`display.source=native_zh`、`translation.status=not_needed`（不调用 AI）；`toeverything/AFFiNE`：`source_language=en`、`display.source=original_fallback`、`translation.status=failed`、`error_code=ai_quota`、`retryable=false`，`display.markdown` 为真实原始 Markdown（16191 字符）。当日 Workers AI 免费 10,000 neurons 已耗尽，线上 AI 译文成功路径尚未验证 |
+| Android 单测 | `./gradlew testDebugUnitTest` 通过（`TextFormatTest` 8 项 + `MarkdownParserTest` 8 项，共 16 项） |
+| Android Release 构建 | `app-release.apk` 0.1.0(1)，证书 SHA-256 不变；新 APK SHA-256 `ba47dd7b9c0ac09d8e75c4f940dde370299cc176ddcd8ad329eccd17197bc8e5`；已覆盖安装到 Redmi K20 Pro（保留数据） |
+| 真机 UI/README/交互验证 | 首页卡片间距与标题截断、详情标题/统计 FlowRow/标签/评分权重与解释/底部安全留白、README 原生中文 Markdown 与英文回退、GIF/图片失败提示、Releases 空态与展开、相似项目、点赞/收藏/关注切换与回滚、我的统计、动态页不推送说明、收藏夹计数、系统分享面板均验证；logcat 无崩溃。详见 `android/README.md` |
+| 未验证/环境限制 | 线上英文 README 的 AI 翻译成功译文（免费额度耗尽）；原生中文候选文件（英文默认 README + `README.zh-CN.md`）线上真机展示；GitHub Release 上的 APK 尚未替换为本次本地构建（本次未执行提交/推送/发布） |
+
 ## 8. 中国网络测试记录（2026-12-28）
 
 > 仅记录实际执行的网络路径；未把海外结果当国内结果，未对未测试项作通过声明。测试时间约 2026-12-28 15:45–16:35（北京时间）。
@@ -386,7 +400,8 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
   - `android/rollback/gitnote-qa-debug-pre-edge.apk`（SHA-256 `ea6f71c7819ce4c801ea355f8e4651987262e8e737872633a104d17278158c9a`，旧 QA Debug）
   - `android/rollback/gitnote-release-placeholder-pre-edge.apk`（SHA-256 `e11d05e26a07a32803a211f655b2ef953c02cef72f777afeddd99782cbbf4fca`，占位地址 Release）
   - `android/rollback/gitnote-release-0.2.0-phase2-pre-0.1.0.apk`（SHA-256 `f56943881afbacce9311f4a719de7ee5e13dd5b1b984b6313f004c371a71dd44`，内部测试版 `0.2.0-phase2(2000)`；版本号高于 0.1.0，仅用于内部回退，不能覆盖安装 0.1.0）
-- 当前正式包：`android/app/build/outputs/apk/release/app-release.apk`（版本 `0.1.0(1)`，SHA-256 `b1ae8c4ef0c66442fbb7eebda6b5cade7b21dcf2908cc08c460c002fc65d4492`，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`）。
+- 当前正式包：`android/app/build/outputs/apk/release/app-release.apk`（版本 `0.1.0(1)`，UI/README 优化轮次构建 SHA-256 `ba47dd7b9c0ac09d8e75c4f940dde370299cc176ddcd8ad329eccd17197bc8e5`，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43`；优化前初始 0.1.0 构建 SHA-256 `b1ae8c4ef0c66442fbb7eebda6b5cade7b21dcf2908cc08c460c002fc65d4492`，已备份为 `android/rollback/app-release-0.1.0-ui-readme-20261228.apk`）。
+- 2026-12-28 UI/README 优化轮次中间备份：`android/rollback/gitnote-release-0.1.0-readme-ui-round2.apk`（同证书，用于本地回退；`rollback/` 不提交版本库）。
 - 旧 QA Debug 与当前 Release 签名不同，不能直接覆盖安装；需要回滚 Debug 时先卸载 Release 再安装旧 Debug（会清数据）。回滚到旧 Release 占位包仅用于离线/内部验证，不要发布给用户。
 - 未来正式发版回滚：保持同一签名和 `applicationId`，发布指向旧入口的更高 `versionCode` APK；用户本地数据不被清除。数据层回滚前先做 D1 导出备份（`npm run d1:export`，注意先确认 `.backups/` 目录存在），不要盲目恢复覆盖线上。
 
@@ -399,8 +414,8 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 5. **未实现公网限流**：现有限流/配额护栏与 Phase 1 描述一致；入口层不添加限流。
 6. **配额**：Pages/Workers 免费额度与服务绑定是否重复计数尚无明确官方说明；当前流量远低于限额，按 50,000 API 调用/天保守估算。
 7. **Staging/Preview**：`staging` 构建类型与配置已预留但无 Staging 后端；Pages preview 绑定为 null，不使用。
-8. **D1/内容管线**：发现源仍暂停、模板重生成任务已排期，属于既有部署状态；本次未改动 Engine Worker 逻辑与数据。
-9. **Release 打包**：当前版本 `0.1.0(1)`，`isMinifyEnabled=false`；已接入 GitHub 风格 04 黑白猫脸徽章自适应图标，正式发版前按需处理混淆等打包项。
+8. **D1/内容管线**：2026-12-28 已应用 `0004_readme_content.sql`、部署最新 API/Engine Worker（含 README 原文/翻译）；README 线上 AI 翻译成功输出仍待 Workers AI 免费额度重置或配置 DeepSeek 后验证。
+9. **Release 打包**：当前版本 `0.1.0(1)`，`isMinifyEnabled=false`；已接入 GitHub 风格 04 黑白猫脸徽章自适应图标，正式发版前按需处理混淆等打包项。本次 UI/README 优化后已本地构建并真机验证，但未提交/推送或替换 GitHub Release 资产。
 10. **Test artifacts**：本次 QA 临时截图/XML 与临时 AVD 已清理；当前远程 D1 中仅保留既有旧 QA 匿名账号 2 个，本任务测试账号均已清理。
 11. **pwdns 免费子域风险**：`gitnote.pwapi.cn` 仅用于零成本过渡/当前入口；pwdns 为小型公益平台，无 SLA、条款禁止商业牟利/企业商用且保留回收权、不提供备案，后缀不在 Public Suffix List。若平台停服/回收域名或需要备案/商业化，应按第 12 节迁移到 `eu.org` 或自有域名；保留 `pages.dev` 作为回退。
 

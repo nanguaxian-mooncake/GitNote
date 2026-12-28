@@ -142,6 +142,12 @@ export interface RepoRow {
   readme_excerpt: string | null;
   readme_path: string | null;
   readme_bytes: number;
+  readme_markdown: string | null;
+  readme_language: string | null;
+  readme_native_zh_path: string | null;
+  readme_native_zh_markdown: string | null;
+  readme_native_zh_sha256: string | null;
+  readme_markdown_updated_at: number | null;
   latest_release_tag: string | null;
   latest_release_published_at: number | null;
   releases_count_12m: number;
@@ -249,7 +255,20 @@ export async function upsertRepository(db: Db, input: RepoInput, opts: { source?
         next.last_synced_at, next.updated_at, existing.id,
       )
       .run();
-    return { id: existing.id, isNew: false, row: { ...existing, ...next } };
+    return {
+      id: existing.id,
+      isNew: false,
+      row: {
+        ...existing,
+        readme_markdown: existing.readme_markdown ?? null,
+        readme_language: existing.readme_language ?? null,
+        readme_native_zh_path: existing.readme_native_zh_path ?? null,
+        readme_native_zh_markdown: existing.readme_native_zh_markdown ?? null,
+        readme_native_zh_sha256: existing.readme_native_zh_sha256 ?? null,
+        readme_markdown_updated_at: existing.readme_markdown_updated_at ?? null,
+        ...next,
+      },
+    };
   }
   const id = opts.id && opts.id.trim() ? opts.id.trim() : ulid(now);
   const row: RepoRow = {
@@ -281,6 +300,12 @@ export async function upsertRepository(db: Db, input: RepoInput, opts: { source?
     readme_excerpt: null,
     readme_path: null,
     readme_bytes: 0,
+    readme_markdown: null,
+    readme_language: null,
+    readme_native_zh_path: null,
+    readme_native_zh_markdown: null,
+    readme_native_zh_sha256: null,
+    readme_markdown_updated_at: null,
     latest_release_tag: null,
     latest_release_published_at: null,
     releases_count_12m: 0,
@@ -367,12 +392,53 @@ export function repoInputFromGitHub(repo: {
   };
 }
 
+export interface RepositoryReadmeUpdate {
+  sha256: string;
+  excerpt: string;
+  path: string | null;
+  bytes: number;
+  markdown?: string | null;
+  language?: string | null;
+  nativeZhPath?: string | null;
+  nativeZhMarkdown?: string | null;
+  nativeZhSha256?: string | null;
+  markdownUpdatedAt?: number | null;
+}
+
+const README_MARKDOWN_MAX_CHARS = 120_000;
+
 export async function updateRepositoryReadme(
   db: Db,
   repoId: string,
-  data: { sha256: string; excerpt: string; path: string | null; bytes: number },
+  data: RepositoryReadmeUpdate,
   now: number = nowMs(),
 ): Promise<void> {
+  const markdown = data.markdown === undefined ? undefined : data.markdown === null ? null : data.markdown.slice(0, README_MARKDOWN_MAX_CHARS);
+  const nativeZh = data.nativeZhMarkdown === undefined ? undefined : data.nativeZhMarkdown === null ? null : data.nativeZhMarkdown.slice(0, README_MARKDOWN_MAX_CHARS);
+  if (markdown !== undefined || data.language !== undefined || data.nativeZhPath !== undefined || data.nativeZhMarkdown !== undefined || data.nativeZhSha256 !== undefined || data.markdownUpdatedAt !== undefined) {
+    await db
+      .prepare(
+        `UPDATE repositories SET readme_sha256=?, readme_excerpt=?, readme_path=?, readme_bytes=?,
+           readme_markdown=?, readme_language=?, readme_native_zh_path=?, readme_native_zh_markdown=?,
+           readme_native_zh_sha256=?, readme_markdown_updated_at=?, updated_at=? WHERE id=?`,
+      )
+      .bind(
+        data.sha256,
+        data.excerpt.slice(0, 6000),
+        data.path,
+        data.bytes,
+        markdown ?? null,
+        data.language ?? null,
+        data.nativeZhPath ?? null,
+        nativeZh ?? null,
+        data.nativeZhSha256 ?? null,
+        data.markdownUpdatedAt ?? null,
+        now,
+        repoId,
+      )
+      .run();
+    return;
+  }
   await db
     .prepare('UPDATE repositories SET readme_sha256=?, readme_excerpt=?, readme_path=?, readme_bytes=?, updated_at=? WHERE id=?')
     .bind(data.sha256, data.excerpt.slice(0, 6000), data.path, data.bytes, now, repoId)
@@ -398,7 +464,7 @@ export async function replaceRepositoryReleases(
           `INSERT OR REPLACE INTO repository_releases (repo_id, tag, name, html_url, published_at, body_excerpt, is_prerelease, fetched_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(repoId, release.tag_name, release.name ?? release.tag_name, release.html_url, publishedAt, sanitizeUntrustedText(release.body ?? '', 600), release.prerelease ? 1 : 0, now),
+        .bind(repoId, release.tag_name, release.name ?? release.tag_name, release.html_url, publishedAt, sanitizeUntrustedText(release.body ?? '', 1200), release.prerelease ? 1 : 0, now),
     );
   }
   const yearAgo = now - 365 * 86_400_000;
@@ -1131,6 +1197,8 @@ export async function runCleanup(db: Db, now: number = nowMs()): Promise<Record<
     db.prepare('DELETE FROM feed_impressions WHERE updated_at < ?').bind(now - 14 * 86_400_000),
     db.prepare('DELETE FROM github_search_cache WHERE expires_at < ?').bind(now),
     db.prepare('DELETE FROM github_search_items WHERE last_seen_at < ?').bind(now - 90 * 86_400_000),
+    db.prepare("DELETE FROM readme_translations WHERE status = 'failed' AND updated_at < ?").bind(now - 14 * 86_400_000),
+    db.prepare('DELETE FROM readme_translation_usage WHERE day_key < ?').bind(dayKeyUtc(now - 35 * 86_400_000)),
   ];
   const results = await db.batch(statements);
   const deleted = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);

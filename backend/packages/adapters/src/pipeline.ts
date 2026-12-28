@@ -20,6 +20,7 @@ import type { AiProvider } from './ai.ts';
 import { AiProviderError, TemplateProvider } from './ai.ts';
 import type { GitHubClient, GitHubResource } from './github.ts';
 import { GitHubError } from './github.ts';
+import { loadReadmeDocuments } from './readme-documents.ts';
 import type { Db } from './db.ts';
 import {
   approveContent,
@@ -286,13 +287,32 @@ async function handleFetchRepo(db: Db, task: TaskRow, deps: EngineDeps, now: num
     return { repo_id: repoId, skipped: 'filtered', reasons: basicFilter.reasons };
   }
 
-  const readmePayload = await deps.github.getReadme(owner, name).catch((error) => {
+  const readmeDocs = await loadReadmeDocuments(deps.github, owner, name, detail.default_branch ?? 'main').catch((error) => {
     throw mapGithubError(error);
   });
+  const readmePayload = readmeDocs.primary;
   const readmeText = readmePayload?.text ?? '';
   const parsedReadme = parseReadmeSafe(readmeText, { owner, repo: name, branch: detail.default_branch ?? 'main' });
-  const readmeSha = await sha256Hex(readmeText);
-  await updateRepositoryReadme(db, repoId, { sha256: readmeSha, excerpt: parsedReadme.excerpt, path: readmePayload?.path ?? null, bytes: parsedReadme.bytes }, now);
+  const readmeSha = await sha256Hex(readmePayload?.sha || readmeText);
+  const nativeZhMarkdown = readmeDocs.nativeZh?.text ?? null;
+  const nativeZhSha = readmeDocs.nativeZh ? await sha256Hex(readmeDocs.nativeZh.sha || readmeDocs.nativeZh.text) : null;
+  await updateRepositoryReadme(
+    db,
+    repoId,
+    {
+      sha256: readmeSha,
+      excerpt: parsedReadme.excerpt,
+      path: readmePayload?.path ?? null,
+      bytes: parsedReadme.bytes,
+      markdown: readmeText,
+      language: readmeDocs.primaryLanguage,
+      nativeZhPath: readmeDocs.nativeZh?.path ?? null,
+      nativeZhMarkdown,
+      nativeZhSha256: nativeZhSha,
+      markdownUpdatedAt: now,
+    },
+    now,
+  );
 
   let releaseList;
   try {

@@ -125,4 +125,14 @@ object TextFormat {
         val normalized = text.replace("\r\n", "\n").trim()
         return if (normalized.length <= maxChars) normalized else normalized.take(maxChars).trimEnd() + "…"
     }
+
+    fun formatDate(iso: String?): String {
+        val millis = parseIsoMillis(iso) ?: return ""
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(millis))
+    }
+
+    fun formatDateTime(iso: String?): String {
+        val millis = parseIsoMillis(iso) ?: return ""
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(millis))
+    }
 }
