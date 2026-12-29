@@ -7,7 +7,7 @@ GitNote 的 Android 客户端：Kotlin + Jetpack Compose + Mochi Compose 0.8.1�
 
 > 2026-12-29 0.2.2 发布：新增「我的 → AI 与翻译 → 我的翻译 API Key」入口（内存输入、密码遮罩、HTTPS 提交；服务端加密保存、本地不落盘）。`./gradlew compileDebugKotlin testDebugUnitTest`、`assembleRelease`、`apksigner` 校验通过；APK 已发布在 GitHub Release `v0.2.2`，生产 `/v1/app/version` 已返回 0.2.2(4) 且中转下载哈希一致。本次未在真机执行 0.2.2 安装回归。
 > 2026-12-30 首页动态模块升级（未发布新版本号）：推荐页改用 `GET /v1/feed/home`，按后端动态模块渲染紧凑趋势列表、整行精选、双列瀑布流与横向专题，支持游标续页、去重与离线缓存回退；`compileDebugKotlin`、`testDebugUnitTest` 通过，未在真机执行新首页 UI 回归。
-> 2026-12-29 0.3.0 发布：重做项目详情页信息架构并移除质量评分；README 改为独立二级页（原生中文优先、完整 Markdown/相对路径/徽章/Alert、返回保持滚动位置）；AI 项目介绍 v2 按项目简介/为什么值得看/核心亮点/主要功能分模块生成并去重；Release 版本卡按发布时间倒序并支持更新说明折叠展开；首页推荐接入动态模块。后端 API/Engine Worker 已同步部署；`testDebugUnitTest`、`assembleRelease`、`apksigner` 校验通过；APK 已发布在 GitHub Release `v0.3.0`，生产 `/v1/app/version` 返回 0.3.0(5) 且中转下载哈希一致。
+> 2026-12-29 0.3.0 发布：重做项目详情页信息架构并移除质量评分；README 改为独立二级页（原生中文优先、完整 Markdown/相对路径/徽章/Alert、返回保持滚动位置）；AI 项目介绍 v2 按项目简介/为什么值得看/核心亮点/主要功能分模块生成并去重；Release 版本卡按发布时间倒序并支持更新说明折叠展开；首页推荐接入动态模块。后端 API/Engine Worker 已同步部署；`testDebugUnitTest`（25 项）、`assembleRelease`、`apksigner` 校验通过；APK 已发布在 GitHub Release `v0.3.0`，生产 `/v1/app/version` 返回 0.3.0(5) 且中转下载哈希一致；Redmi K20 Pro Android 14 真机完成 `0.2.2 → 0.3.0` 应用内更新端到端验证（下载、SHA-256/签名/版本校验、系统安装器、数据保留、启动进入新首页均通过）。
 
 ## 1. 已验证与待验证
 
@@ -41,7 +41,7 @@ GitNote 的 Android 客户端：Kotlin + Jetpack Compose + Mochi Compose 0.8.1�
 - 行为落库：`user_interactions` 记录 open/like/follow/bookmark/read（`read.dwell_ms=76092`）、`feed_impressions` 1 行；收藏/喜欢/关注各 1 条；logcat 无 `FATAL EXCEPTION` / ANR。
 - 真机发现并修复：**玻璃模式下滚动页面时 Mochi Tab 栏收起为左下角灰色圆形悬浮按钮**（真机同样复现，非模拟器渲染问题）→ `MochiTabScaffold(collapseOnScroll = false)`，滚动时 5 个 Tab 始终固定显示，重新安装验证正常。
 - 待说明：该真机为 Android 14 + 8GB 内存，不满足「Android 10~11 低端机」覆盖要求；低端机/Android 10~11、3 天稳定性与 P95 仍为 **待验证**。
-- 设备状态（2026-12-29 更新）：真机仍安装指向 `https://gitnote.pwapi.cn` 的签名 Release **0.2.1（`versionCode=3`）**（0.2.2 已发布，尚未在真机执行安装回归；当前设备 APK SHA-256 `6f00478c...`）；因 MIUI 禁止同签名降级安装，权限流程专项验证前卸载了旧测试包并重装临时测试包，随后通过应用内更新升级到正式 0.2.1，当前本地数据为「已跳过引导（仅浏览、不参与统计）」且无收藏/喜欢/关注/浏览历史测试数据；旧 QA debug 包已卸载。旧 QA debug APK 与占位地址 Release APK 保留在 `rollback/gitnote-qa-debug-pre-edge.apk`、`rollback/gitnote-release-placeholder-pre-edge.apk`；本轮临时测试包 `rollback/gitnote-update-e2e-test-0.1.9.apk`、`rollback/gitnote-update-e2e-test-0.2.0-fixed.apk` 仅用于本地验证（`rollback/` 已加入 `.gitignore`，不提交版本库）。
+- 设备状态（2026-12-29 更新）：测试真机（Redmi K20 Pro Android 14）已通过应用内更新从签名 Release 0.2.2 升级到 **0.3.0（`versionCode=5`）**，APK SHA-256 `e995e0d8...`，安装后保留引导跳过状态并正常进入新版动态首页；此前 0.2.2 安装回归等价于该升级链路；因 MIUI 禁止同签名降级安装，权限流程专项验证前卸载了旧测试包并重装临时测试包，随后通过应用内更新升级到正式 0.2.1，当前本地数据为「已跳过引导（仅浏览、不参与统计）」且无收藏/喜欢/关注/浏览历史测试数据；旧 QA debug 包已卸载。旧 QA debug APK 与占位地址 Release APK 保留在 `rollback/gitnote-qa-debug-pre-edge.apk`、`rollback/gitnote-release-placeholder-pre-edge.apk`；本轮临时测试包 `rollback/gitnote-update-e2e-test-0.1.9.apk`、`rollback/gitnote-update-e2e-test-0.2.0-fixed.apk` 仅用于本地验证（`rollback/` 已加入 `.gitignore`，不提交版本库）。
 
 **待验证（需要真机 / 正式后端 / 凭据）**
 
