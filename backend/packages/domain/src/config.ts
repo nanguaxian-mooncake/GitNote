@@ -18,6 +18,12 @@ export const CATEGORIES: CategoryConfig[] = [
   { slug: 'database', nameZh: '数据库', topics: ['database', 'sql', 'nosql'], keywords: ['database', 'sql client'], color: '#495057', sortOrder: 15 },
   { slug: 'networking', nameZh: '网络工具', topics: ['networking', 'vpn', 'proxy', 'dns'], keywords: ['vpn', 'proxy', 'dns'], color: '#1098AD', sortOrder: 16 },
   { slug: 'self-hosted', nameZh: '自托管服务', topics: ['self-hosted', 'homelab', 'docker'], keywords: ['self-hosted', 'homelab'], color: '#2B8A3E', sortOrder: 17 },
+  { slug: 'design', nameZh: '设计工具', topics: ['design', 'design-tools', 'figma', 'ui-design'], keywords: ['design tool', 'figma', 'ui kit'], color: '#D6336C', sortOrder: 18 },
+  { slug: 'data', nameZh: '数据处理', topics: ['data-analysis', 'data-visualization', 'etl', 'data-science'], keywords: ['data analysis', 'visualization', 'etl'], color: '#1971C2', sortOrder: 19 },
+  { slug: 'education', nameZh: '教育学习', topics: ['education', 'learning', 'study-tools', 'flashcards'], keywords: ['education', 'learning', 'study'], color: '#F08C00', sortOrder: 20 },
+  { slug: 'security', nameZh: '安全工具', topics: ['security', 'privacy', 'encryption', 'cybersecurity'], keywords: ['security', 'privacy', 'encryption'], color: '#C92A2A', sortOrder: 21 },
+  { slug: 'infrastructure', nameZh: '基础设施', topics: ['infrastructure', 'devops', 'kubernetes', 'cloud-native'], keywords: ['infrastructure', 'devops', 'kubernetes'], color: '#0B7285', sortOrder: 22 },
+  { slug: 'system-tools', nameZh: '系统工具', topics: ['system-tools', 'monitoring', 'terminal', 'file-manager'], keywords: ['system tool', 'monitoring', 'terminal'], color: '#495057', sortOrder: 23 },
 ];
 
 export const DEFAULT_CATEGORY_SLUG = 'developer-tools';
@@ -54,7 +60,17 @@ export const LANGUAGE_SEEDS = [
 
 export interface DiscoverySourceSeed {
   id: string;
-  sourceType: 'TRENDING_PAGE' | 'SEARCH_TOPIC_NEW' | 'SEARCH_TOPIC_TOP' | 'SEARCH_LANGUAGE_ACTIVE' | 'SEARCH_KEYWORD' | 'MANUAL';
+  sourceType:
+    | 'TRENDING_PAGE'
+    | 'SEARCH_TOPIC_NEW'
+    | 'SEARCH_TOPIC_TOP'
+    | 'SEARCH_LANGUAGE_ACTIVE'
+    | 'SEARCH_KEYWORD'
+    | 'SEARCH_GROWTH'
+    | 'TOPIC_SCAN'
+    | 'PUBLIC_EVENTS'
+    | 'SIMILAR_REPO'
+    | 'MANUAL';
   categorySlug: string | null;
   queryTemplate: string;
   params: Record<string, unknown>;
@@ -80,7 +96,7 @@ export function buildDiscoverySourceSeeds(): DiscoverySourceSeed[] {
       sourceType: 'TRENDING_PAGE',
       categorySlug: null,
       queryTemplate: 'https://github.com/trending?since=daily',
-      params: { since: 'daily' },
+      params: { since: 'daily', max_items: 20 },
       intervalMinutes: 360,
       priority: 2,
       hourlyBudget: 4,
@@ -90,10 +106,20 @@ export function buildDiscoverySourceSeeds(): DiscoverySourceSeed[] {
       sourceType: 'TRENDING_PAGE',
       categorySlug: null,
       queryTemplate: 'https://github.com/trending?since=weekly',
-      params: { since: 'weekly' },
+      params: { since: 'weekly', max_items: 20 },
       intervalMinutes: 720,
       priority: 5,
       hourlyBudget: 2,
+    },
+    {
+      id: 'public_events',
+      sourceType: 'PUBLIC_EVENTS',
+      categorySlug: null,
+      queryTemplate: 'https://api.github.com/events',
+      params: { per_page: 30, max_pages: 2 },
+      intervalMinutes: 360,
+      priority: 7,
+      hourlyBudget: 4,
     },
   ];
   for (const category of CATEGORIES) {
@@ -103,20 +129,30 @@ export function buildDiscoverySourceSeeds(): DiscoverySourceSeed[] {
       sourceType: 'SEARCH_TOPIC_NEW',
       categorySlug: category.slug,
       queryTemplate: `topic:${topic} created:>=<7d> stars:>=20 fork:false archived:false`,
-      params: { topic, category_slug: category.slug, per_page: 30, max_pages: 2 },
+      params: { topic, category_slug: category.slug, created_days: 7, min_stars: 20, per_page: 20, max_pages: 2, sort: 'updated' },
       intervalMinutes: 1440,
-      priority: category.sortOrder <= 4 ? 1 : 3,
-      hourlyBudget: 6,
+      priority: category.sortOrder <= 6 ? 1 : 3,
+      hourlyBudget: 4,
     });
     seeds.push({
       id: `topic_top_${category.slug}`,
       sourceType: 'SEARCH_TOPIC_TOP',
       categorySlug: category.slug,
       queryTemplate: `topic:${topic} stars:>=300 pushed:>=<30d> fork:false archived:false`,
-      params: { topic, category_slug: category.slug, per_page: 30, max_pages: 2 },
-      intervalMinutes: 10080,
+      params: { topic, category_slug: category.slug, pushed_days: 30, min_stars: 300, per_page: 20, max_pages: 2, sort: 'stars' },
+      intervalMinutes: 4320,
       priority: 4,
-      hourlyBudget: 4,
+      hourlyBudget: 2,
+    });
+    seeds.push({
+      id: `rising_${category.slug}`,
+      sourceType: 'SEARCH_GROWTH',
+      categorySlug: category.slug,
+      queryTemplate: `topic:${topic} created:>=<90d> stars:>=30 pushed:>=<7d> fork:false archived:false`,
+      params: { topic, category_slug: category.slug, created_days: 90, pushed_days: 7, min_stars: 30, per_page: 20, max_pages: 2, sort: 'updated' },
+      intervalMinutes: 4320,
+      priority: 3,
+      hourlyBudget: 3,
     });
   }
   for (const language of LANGUAGE_SEEDS) {
@@ -124,12 +160,45 @@ export function buildDiscoverySourceSeeds(): DiscoverySourceSeed[] {
       id: `language_active_${language.slug}`,
       sourceType: 'SEARCH_LANGUAGE_ACTIVE',
       categorySlug: null,
-      queryTemplate: `language:${language.slug} pushed:>=<3d> stars:>=100 fork:false archived:false`,
-      params: { language: language.slug, per_page: 30, max_pages: 1 },
-      intervalMinutes: 1440,
+      queryTemplate: `language:${language.slug} pushed:>=<3d> stars:>=50 fork:false archived:false`,
+      params: { language: language.slug, pushed_days: 3, min_stars: 50, per_page: 20, max_pages: 2, sort: 'updated' },
+      intervalMinutes: 2880,
       priority: 6,
       hourlyBudget: 2,
     });
+  }
+  return seeds;
+}
+
+export interface TopicScanSeed {
+  topic: string;
+  categorySlug: string;
+  priority: number;
+  intervalMinutes: number;
+  maxPages: number;
+}
+
+export function buildTopicScanSeeds(): TopicScanSeed[] {
+  const seen = new Set<string>();
+  const seeds: TopicScanSeed[] = [];
+  for (const category of CATEGORIES) {
+    for (const topic of category.topics) {
+      const normalized = topic.toLowerCase();
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      seeds.push({
+        topic: normalized,
+        categorySlug: category.slug,
+        priority: category.sortOrder <= 8 ? 2 : 6,
+        intervalMinutes: 4320,
+        maxPages: 2,
+      });
+    }
+  }
+  for (const extra of ['open-source', 'selfhosted', 'developer-tools', 'productivity-tools', 'local-first', 'static-site-generator', 'home-assistant', 'command-line-tool']) {
+    if (seen.has(extra)) continue;
+    seen.add(extra);
+    seeds.push({ topic: extra, categorySlug: 'developer-tools', priority: 9, intervalMinutes: 7200, maxPages: 1 });
   }
   return seeds;
 }
@@ -140,15 +209,18 @@ export const CONTENT_LIMITS = {
   summaryZh: 200,
   summaryMin: 60,
   featureName: 20,
-  featureDetail: 40,
-  highlight: 30,
+  featureDetail: 48,
+  highlightName: 16,
+  highlightDetail: 60,
+  highlight: 60,
   useCase: 30,
   audience: 20,
-  reason: 60,
+  reason: 120,
+  evidence: 100,
   readmeContextChars: 5000,
   releaseContextChars: 1200,
   maxTechStack: 8,
 };
 
-export const PROMPT_VERSION = 'v1';
-export const SCHEMA_VERSION = 'v1';
+export const PROMPT_VERSION = 'v2';
+export const SCHEMA_VERSION = 'v2';

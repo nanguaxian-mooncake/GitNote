@@ -119,13 +119,22 @@ export function computeCompletenessScore(input: ScoreInputs): { score: number; p
 }
 
 export function computeGrowthScore(input: ScoreInputs): number {
-  if (input.stars7dAgo === null || input.stars7dAgo === undefined) return 50;
-  const stars7dAgo = Math.max(input.stars7dAgo, 0);
-  const delta7 = Math.max(input.stars - stars7dAgo, 0);
-  const relative = Math.min(1, delta7 / Math.max(15, 0.15 * stars7dAgo));
   const ageDays = input.createdAt ? Math.max((input.now - input.createdAt) / 86_400_000, 1) : 365;
   const velocity = Math.min(1, input.stars / ageDays / 50);
-  const weightVelocity = ageDays < 180 ? 0.35 : 0.2;
+  if (input.stars7dAgo === null || input.stars7dAgo === undefined) {
+    // New projects have no historical snapshot yet; use age-adjusted velocity so low-star
+    // new repositories can still qualify for emerging/exploration exposure.
+    if (ageDays <= 180) {
+      const relative = Math.min(1, Math.max(input.stars, 0) / (15 + 2 * ageDays));
+      const dailyVelocity = Math.min(1, input.stars / ageDays / 5);
+      return round1(clamp(100 * (0.7 * relative + 0.3 * dailyVelocity)));
+    }
+    return round1(clamp(35 + 20 * velocity));
+  }
+  const stars7dAgo = Math.max(input.stars7dAgo, 0);
+  const delta7 = Math.max(input.stars - stars7dAgo, 0);
+  const relative = Math.min(1, delta7 / Math.max(10, 0.12 * stars7dAgo));
+  const weightVelocity = ageDays < 180 ? 0.25 : 0.15;
   return round1(clamp(100 * ((1 - weightVelocity) * relative + weightVelocity * velocity)));
 }
 

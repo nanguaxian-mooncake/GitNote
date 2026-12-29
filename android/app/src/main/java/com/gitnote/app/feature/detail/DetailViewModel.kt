@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitnote.app.core.model.CardDto
 import com.gitnote.app.core.model.CollectionDto
-import com.gitnote.app.core.model.ReadmeDto
 import com.gitnote.app.core.model.RepoDetailDto
 import com.gitnote.app.core.network.ApiResult
 import com.gitnote.app.data.GitNoteRepository
@@ -30,11 +29,6 @@ data class DetailUiState(
     val bookmarkCollectionIds: Set<String> = emptySet(),
     val collections: List<CollectionDto> = emptyList(),
     val collectionsLoading: Boolean = false,
-    val readme: ReadmeDto? = null,
-    val readmeRequestedLang: String = "zh",
-    val readmeLoadedLang: String? = null,
-    val readmeLoading: Boolean = false,
-    val readmeError: String = "",
 )
 
 class DetailViewModel(
@@ -181,53 +175,6 @@ class DetailViewModel(
             }
         }
         return result
-    }
-
-    fun loadReadme(lang: String = _state.value.readmeRequestedLang, retry: Boolean = false, force: Boolean = false) {
-        val normalized = if (lang == "original") "original" else "zh"
-        val current = _state.value
-        if (current.readmeLoading) return
-        if (!retry && !force && current.readme != null && current.readmeLoadedLang == normalized) return
-        _state.update {
-            it.copy(
-                readmeRequestedLang = normalized,
-                readmeLoading = true,
-                readmeError = "",
-            )
-        }
-        viewModelScope.launch {
-            when (val result = repository.fetchReadme(owner, name, normalized, retry)) {
-                is ApiResult.Success -> {
-                    val readme = result.value
-                    val display = readme.display
-                    val actualLang = if (display?.language == "zh" || display?.source == "native_zh" || display?.source == "ai_translation") "zh" else "original"
-                    _state.update {
-                        it.copy(
-                            readme = readme,
-                            readmeLoadedLang = actualLang,
-                            readmeLoading = false,
-                            readmeError = "",
-                        )
-                    }
-                }
-                is ApiResult.Failure -> {
-                    _state.update {
-                        it.copy(
-                            readmeLoading = false,
-                            readmeError = result.message,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun selectReadmeLanguage(lang: String) {
-        loadReadme(lang = lang, retry = false, force = false)
-    }
-
-    fun retryReadme() {
-        loadReadme(lang = _state.value.readmeRequestedLang, retry = true, force = true)
     }
 
     fun recordRead(dwellMs: Long) {

@@ -5,6 +5,7 @@ import { NodeSqliteD1 } from '../packages/adapters/src/node-sqlite.ts';
 import { seedConfig } from '../packages/adapters/src/storage.ts';
 import type { EngineDeps, ImageProbeOk } from '../packages/adapters/src/pipeline.ts';
 import { GitHubClient, GitHubError } from '../packages/adapters/src/github.ts';
+import type { GitHubPublicEvent } from '../packages/adapters/src/github.ts';
 import type { ContributorsPayload, ReadmePayload } from '../packages/adapters/src/github.ts';
 import { MockAiProvider } from '../packages/adapters/src/ai.ts';
 import type { GitHubContributor, GitHubRelease, GitHubRepo, SearchResultItem } from '../packages/domain/src/types.ts';
@@ -146,6 +147,8 @@ export class MockGitHub {
   imageProbes: string[] = [];
   quotaCalls: { resource: string; status: number }[] = [];
   failures = new Map<string, GitHubError>();
+  publicEvents: GitHubPublicEvent[] = [];
+  userRepos: GitHubRepo[] = [];
   lastSearchQuery: string | null = null;
   calls: Record<string, number> = {};
 
@@ -229,6 +232,16 @@ export class MockGitHub {
     return { count, top: list.slice(0, 5).map((contributor) => ({ login: contributor.login, contributions: contributor.contributions, avatar_url: contributor.avatar_url })) };
   }
 
+  async listPublicEvents(perPage = 30, page = 0): Promise<GitHubPublicEvent[]> {
+    this.throwIfFailed('listPublicEvents');
+    return this.publicEvents.slice(page * perPage, page * perPage + perPage);
+  }
+
+  async listUserRepos(owner: string, perPage = 10): Promise<GitHubRepo[]> {
+    this.throwIfFailed('listUserRepos');
+    return this.userRepos.filter((repo) => repo.owner.login === owner).slice(0, perPage);
+  }
+
   async fetchTrendingHtml(): Promise<string> {
     this.throwIfFailed('fetchTrendingHtml');
     return this.trendingHtml;
@@ -263,15 +276,16 @@ export function makeAiOutput(input: { repo: { full_name: string; language: strin
       { name: 'Markdown 支持', detail: '提供简洁的编辑与阅读体验' },
       { name: '标签整理', detail: '通过标签快速归类与检索内容' },
     ],
-    highlights: ['安装步骤清晰', '近期保持版本更新'],
+    highlights: [
+      { name: '本地优先设计', detail: '无需联网即可完成日常记录与整理' },
+      { name: '轻量交互', detail: '界面聚焦核心流程，降低上手成本' },
+    ],
     use_cases: ['日常笔记记录', '个人知识整理'],
     audience: ['效率工具用户', '开源爱好者'],
     tech_stack: [input.repo.language ?? 'Kotlin'],
     category: 'Android',
     topics: ['kotlin', 'android', ...input.repo.topics.slice(0, 2)],
-    reason_zh: '文档完整、更新活跃且实用性强',
-    value_score: 85,
-    presentation_score: 80,
+    reason_zh: '文档覆盖安装与使用说明，近期持续发布版本，适合作为本地优先工具参考。',
     value_evidence: ['README 包含安装与使用说明', '近期仍有版本发布'],
     confidence: 0.9,
     ...overrides,

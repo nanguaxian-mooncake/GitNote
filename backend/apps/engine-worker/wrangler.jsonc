@@ -24,7 +24,9 @@
   },
   "vars": {
     "APP_ENV": "production",
-    "TASKS_PER_TICK": "2",
+    "TASKS_PER_TICK": "4",
+    "DISCOVERY_SOURCES_PER_TICK": "1",
+    "DISCOVERY_TOPICS_PER_TICK": "1",
     "MAX_IMAGES_PER_REPO": "3",
     "WORKERS_AI_MODEL": "@cf/qwen/qwen3.8-27b",
     "AUTO_APPROVE_MIN_CONFIDENCE": "0.25",

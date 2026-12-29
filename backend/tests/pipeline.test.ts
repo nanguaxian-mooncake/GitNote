@@ -23,6 +23,7 @@ import { dayKeyUtc } from '../packages/domain/src/time.ts';
 import { updateSource } from '../packages/adapters/src/storage.ts';
 import { GitHubError } from '../packages/adapters/src/github.ts';
 import { FIXED_NOW, MockGitHub, makeAiOutput, makeClock, makeDeps, makeMockAi, makeReadme, makeRelease, makeRepo, makeSearchItem, setupDb } from './helpers.ts';
+import { getRepoDetail } from '../packages/adapters/src/api-store.ts';
 import type { NodeSqliteD1 } from '../packages/adapters/src/node-sqlite.ts';
 
 
@@ -100,9 +101,9 @@ test('pipeline: DISCOVER -> FETCH_REPO -> AI_GENERATE publishes approved content
   assert.ok(content);
   assert.equal(content.status, 'approved');
   assert.equal(content.title_zh.includes('轻量笔记工具'), true);
-  assert.equal(content.value_score, 85);
+  assert.equal(content.value_score, null);
   const rescored = await getLatestQualityScore(db, repo.id);
-  assert.ok(rescored && rescored.value_score === 85 && rescored.quality_score > scoreRow.quality_score);
+  assert.ok(rescored && rescored.value_score === 50 && rescored.quality_score === scoreRow.quality_score);
   const pool = await db.prepare('SELECT * FROM feed_pool WHERE repo_id = ?').bind(repo.id).first<Record<string, unknown>>();
   assert.ok(pool);
   assert.equal(pool.category_slug, 'android');
@@ -119,6 +120,36 @@ test('pipeline: DISCOVER -> FETCH_REPO -> AI_GENERATE publishes approved content
   assert.equal(cached.results[0]!.result?.cached, true);
   assert.equal(aiCalls, 1);
   assert.equal(cached.results[0]!.result?.content_id, content.id);
+});
+
+test('pipeline: releases exclude drafts, sort by publish time, and mark Latest on non-prerelease', async () => {
+  const db = await setupDb();
+  const github = new MockGitHub();
+  github.addFixture({
+    repo: makeRepo({ id: 610, full_name: 'acme/rel', name: 'rel' }),
+    releases: [
+      makeRelease({ tag_name: 'v2.0.0-beta.1', published_at: '2026-12-20T00:00:00Z', prerelease: true }),
+      makeRelease({ tag_name: 'v1.2.0', name: 'v1.2.0', published_at: '2026-12-10T00:00:00Z' }),
+      makeRelease({ tag_name: 'v9.9.9', published_at: '2026-12-25T00:00:00Z', draft: true }),
+      makeRelease({ tag_name: 'v1.1.0', name: 'v1.1.0', published_at: '2026-08-01T00:00:00Z' }),
+    ],
+  });
+  const deps = makeDeps(github, [makeMockAi()]);
+  await enqueueManualRepo(db, 'acme/rel', 10, FIXED_NOW);
+  for (let i = 0; i < 6; i++) {
+    const processed = await processTasks(db, deps, { limit: 10 });
+    if (processed.processed === 0) break;
+  }
+  const repo = (await getRepositoryByFullName(db, 'acme/rel'))!;
+  const rows = await db.prepare('SELECT tag FROM repository_releases WHERE repo_id = ? ORDER BY published_at DESC').bind(repo.id).all<{ tag: string }>();
+  assert.deepEqual(rows.results.map((row) => row.tag), ['v2.0.0-beta.1', 'v1.2.0', 'v1.1.0']);
+  const detail = await getRepoDetail(db, 'acme', 'rel', null, FIXED_NOW);
+  const releases = detail.releases as { tag: string; is_prerelease: boolean; is_latest: boolean }[];
+  assert.deepEqual(releases.map((item) => item.tag), ['v2.0.0-beta.1', 'v1.2.0', 'v1.1.0']);
+  assert.equal(releases[0]!.is_prerelease, true);
+  assert.equal(releases[0]!.is_latest, false);
+  assert.equal(releases[1]!.is_latest, true);
+  assert.equal(releases[2]!.is_latest, false);
 });
 
 test('pipeline: invalid images are skipped and validated ones used as cover', async () => {
@@ -478,7 +509,7 @@ test('providers: Workers AI binding/REST response parsing', async () => {
   });
   const restResult = await restProvider.generate(input);
   assert.equal(restUrl, 'https://api.cloudflare.com/client/v4/accounts/acc-1/ai/run/@cf/qwen/qwen3.8-27b');
-  assert.equal((restResult.output as Record<string, unknown>).value_score, 85);
+  assert.equal((restResult.output as Record<string, unknown>).title_zh, 'notely 轻量笔记工具');
 
   const failingProvider = new WorkersAiProvider({ accountId: 'acc-1', apiToken: 'cf-token', fetchImpl: (async () => new Response('nope', { status: 401 })) as typeof fetch });
   await assert.rejects(() => failingProvider.generate(input), (error: unknown) => error instanceof AiProviderError && error.code === 'auth' && !error.retryable);
@@ -492,26 +523,46 @@ test('config seed is idempotent', async () => {
   assert.equal(result.topics, 0);
   const after = await db.prepare('SELECT COUNT(*) AS n FROM discovery_sources').first<{ n: number }>();
   assert.equal(after?.n, before?.n);
-  assert.equal(after?.n, 41);
+  assert.equal(after?.n, 77);
 });
 
-test('discovery: due sources enqueue idempotent bucket tasks and respect intervals/lang', async () => {
+test('discovery: due sources and topics enqueue bounded, idempotent rotating tasks', async () => {
   const db = await setupDb();
-  const first = await enqueueDiscoveryTasks(db, FIXED_NOW);
-  assert.equal(first.sources, 41);
-  // 2 trending + 17*2 topic_new pages + 17*2 topic_top pages + 5 language pages
-  assert.equal(first.created, 2 + 34 + 34 + 5);
-  const second = await enqueueDiscoveryTasks(db, FIXED_NOW + 60_000);
-  assert.equal(second.created, 0);
+  const sourceCount = (await db.prepare('SELECT COUNT(*) AS n FROM discovery_sources').first<{ n: number }>())?.n ?? 0;
+  const topicCount = (await db.prepare('SELECT COUNT(*) AS n FROM github_topics').first<{ n: number }>())?.n ?? 0;
+  assert.equal(sourceCount, 77);
+  assert.ok(topicCount >= 60);
+
+  const capped = await enqueueDiscoveryTasks(db, FIXED_NOW);
+  assert.equal(capped.sources, 3);
+  assert.equal(capped.topics, 2);
+  assert.equal(capped.created, 5);
+
+  let restSources = 0;
+  let restTopics = 0;
+  for (let i = 0; i < 12; i++) {
+    const rest = await enqueueDiscoveryTasks(db, FIXED_NOW, undefined, { maxSources: 50, maxTopics: 10, maxBacklog: 1000 });
+    restSources += rest.sources;
+    restTopics += rest.topics;
+    if (rest.sources === 0 && rest.topics === 0) break;
+  }
+  assert.equal(restSources, sourceCount - 3);
+  assert.equal(restTopics, topicCount - 2);
+  const all = await enqueueDiscoveryTasks(db, FIXED_NOW + 60_000, undefined, { maxSources: 50, maxTopics: 10, maxBacklog: 1000 });
+  assert.equal(all.created, 0);
   const tasks = await db.prepare("SELECT task_type, payload_json FROM collection_tasks WHERE task_type = 'DISCOVER'").all<{ task_type: string; payload_json: string }>();
+  assert.equal(tasks.results.length, sourceCount + topicCount);
   const trendingTask = tasks.results.find((row) => JSON.parse(row.payload_json).source_type === 'TRENDING_PAGE');
   assert.ok(trendingTask);
-  const topicNewPages = tasks.results.filter((row) => {
+  const topicNewTasks = tasks.results.filter((row) => {
     const payload = JSON.parse(row.payload_json) as { source_type: string; source_id: string };
     return payload.source_type === 'SEARCH_TOPIC_NEW' && payload.source_id === 'topic_new_android';
   });
-  assert.equal(topicNewPages.length, 2);
-  const nextDay = await enqueueDiscoveryTasks(db, FIXED_NOW + 24 * 3600_000);
+  assert.equal(topicNewTasks.length, 1);
+  const topicScans = tasks.results.filter((row) => JSON.parse(row.payload_json).source_type === 'TOPIC_SCAN');
+  assert.equal(topicScans.length, topicCount);
+
+  const nextDay = await enqueueDiscoveryTasks(db, FIXED_NOW + 24 * 3600_000, undefined, { maxSources: 100, maxTopics: 100, maxBacklog: 1000 });
   assert.ok(nextDay.created > 0);
   assert.ok(nextDay.sources >= 2);
 
@@ -519,7 +570,8 @@ test('discovery: due sources enqueue idempotent bucket tasks and respect interva
   for (const source of (await db.prepare('SELECT id FROM discovery_sources').all<{ id: string }>()).results) {
     await updateSource(db, source.id, { enabled: false }, FIXED_NOW);
   }
-  const disabled = await enqueueDiscoveryTasks(db, FIXED_NOW + 48 * 3600_000);
+  await db.prepare('UPDATE github_topics SET enabled = 0').run();
+  const disabled = await enqueueDiscoveryTasks(db, FIXED_NOW + 48 * 3600_000, undefined, { maxSources: 100, maxTopics: 100, maxBacklog: 1000 });
   assert.equal(disabled.sources, 0);
   assert.equal(disabled.created, 0);
 });

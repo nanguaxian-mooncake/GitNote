@@ -29,6 +29,7 @@ import com.gitnote.app.core.model.CardDto
 import com.gitnote.app.feature.activity.ActivityScreen
 import com.gitnote.app.feature.bookmarks.BookmarksScreen
 import com.gitnote.app.feature.detail.DetailScreen
+import com.gitnote.app.feature.detail.ReadmeScreen
 import com.gitnote.app.feature.discover.DiscoverScreen
 import com.gitnote.app.feature.feed.FeedScreen
 import com.gitnote.app.feature.onboarding.OnboardingScreen
@@ -105,6 +106,7 @@ private fun ProvideScopedViewModelStore(scopeKey: Any, content: @Composable () -
 private fun titleForRoute(route: String): String = when {
     route == "home" -> "首页"
     route.startsWith("repo/") -> "项目详情"
+    route.startsWith("readme/") -> "README"
     else -> "GitNote"
 }
 
@@ -113,6 +115,7 @@ private fun MainRoot(tabState: ui.feice.mochi.navigation.MochiTabScaffoldState) 
     val nav = rememberMochiNavigator("home")
     val toast = rememberMochiToastState()
     val context = LocalContext.current
+    val detailScrollStates = remember { mutableMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
     val updateVm = appViewModel<UpdateViewModel> {
         UpdateViewModel(it.repository, it.appUpdateManager, it.settingsStore)
     }
@@ -129,21 +132,39 @@ private fun MainRoot(tabState: ui.feice.mochi.navigation.MochiTabScaffoldState) 
     ProvideMochiOverscroll {
         CompositionLocalProvider(LocalToastState provides toast) {
             MochiNavHost(nav, modifier = Modifier.fillMaxSize()) { route ->
-                if (route.startsWith("repo/")) {
-                    val parts = route.split("/")
-                    if (parts.size >= 4) {
-                        DetailScreen(
-                            repoId = parts[1],
-                            owner = parts[2],
-                            name = parts[3],
-                            titleForRoute = ::titleForRoute,
-                            onOpenRepo = { repoId, owner, name ->
-                                nav.push("repo/$repoId/$owner/$name")
-                            },
-                        )
+                when {
+                    route.startsWith("repo/") -> {
+                        val parts = route.split("/")
+                        if (parts.size >= 4) {
+                            val scrollState = remember(route) {
+                                detailScrollStates.getOrPut(route) { androidx.compose.foundation.lazy.LazyListState() }
+                            }
+                            DetailScreen(
+                                repoId = parts[1],
+                                owner = parts[2],
+                                name = parts[3],
+                                titleForRoute = ::titleForRoute,
+                                onOpenRepo = { repoId, owner, name ->
+                                    nav.push("repo/$repoId/$owner/$name")
+                                },
+                                onOpenReadme = { owner, name ->
+                                    nav.push("readme/$owner/$name")
+                                },
+                                listState = scrollState,
+                            )
+                        }
                     }
-                } else {
-                    HomeTabs(nav = nav, tabState = tabState)
+                    route.startsWith("readme/") -> {
+                        val parts = route.split("/")
+                        if (parts.size >= 3) {
+                            ReadmeScreen(
+                                owner = parts[1],
+                                name = parts[2],
+                                titleForRoute = ::titleForRoute,
+                            )
+                        }
+                    }
+                    else -> HomeTabs(nav = nav, tabState = tabState)
                 }
             }
             if (updateState.dialogVisible && updateState.info != null) {

@@ -11,15 +11,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +68,8 @@ fun MarkdownRenderer(
     onOpenLink: (String) -> Unit,
     modifier: Modifier = Modifier,
     maxBlocks: Int? = null,
+    baseDir: String = "",
+    showBadges: Boolean = true,
 ) {
     val blocks = remember(markdown) { MarkdownParser.parse(markdown) }
     val visible = if (maxBlocks != null && maxBlocks > 0) blocks.take(maxBlocks) else blocks
@@ -78,21 +83,25 @@ fun MarkdownRenderer(
                 owner = owner,
                 repo = repo,
                 branch = branch.orEmpty(),
+                baseDir = baseDir,
                 onOpenLink = onOpenLink,
                 nested = false,
+                showBadges = showBadges,
             )
         }
     }
 }
 
 @Composable
-private fun MarkdownBlockView(
+fun MarkdownBlockView(
     block: MdBlock,
     owner: String,
     repo: String,
     branch: String,
+    baseDir: String,
     onOpenLink: (String) -> Unit,
-    nested: Boolean,
+    nested: Boolean = false,
+    showBadges: Boolean = true,
 ) {
     val colors = MochiTheme.colorScheme
     val textStyles = MochiTheme.textStyles
@@ -112,17 +121,18 @@ private fun MarkdownBlockView(
                     owner = owner,
                     repo = repo,
                     branch = branch,
+                    baseDir = baseDir,
                     onOpenLink = onOpenLink,
                 )
             }
         }
         is MdBlock.Paragraph -> {
             val style = if (nested) {
-                textStyles.footnote.copy(color = colors.onSurfaceVariant, lineHeight = 21.sp)
+                textStyles.footnote.copy(color = colors.onSurfaceVariant, lineHeight = 22.sp)
             } else {
-                textStyles.body.copy(color = colors.onSurface, lineHeight = 24.sp)
+                textStyles.body.copy(color = colors.onSurface, lineHeight = 25.sp)
             }
-            ParagraphView(block.inlines, style, owner, repo, branch, onOpenLink)
+            ParagraphView(block.inlines, style, owner, repo, branch, baseDir, onOpenLink, showBadges)
         }
         is MdBlock.CodeBlock -> CodeBlockView(block.language, block.code)
         is MdBlock.Quote -> {
@@ -142,7 +152,7 @@ private fun MarkdownBlockView(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     block.blocks.forEach { child ->
-                        MarkdownBlockView(child, owner, repo, branch, onOpenLink, nested = true)
+                        MarkdownBlockView(child, owner, repo, branch, baseDir, onOpenLink, nested = true, showBadges = showBadges)
                     }
                 }
             }
@@ -150,7 +160,7 @@ private fun MarkdownBlockView(
         is MdBlock.ListBlock -> {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 block.items.forEach { item ->
                     Row(
@@ -175,10 +185,11 @@ private fun MarkdownBlockView(
                         )
                         MarkdownInlineText(
                             inlines = item.inlines,
-                            style = textStyles.body.copy(color = colors.onSurface, lineHeight = 23.sp),
+                            style = textStyles.body.copy(color = colors.onSurface, lineHeight = 24.sp),
                             owner = owner,
                             repo = repo,
                             branch = branch,
+                            baseDir = baseDir,
                             onOpenLink = onOpenLink,
                             modifier = Modifier.weight(1f),
                         )
@@ -186,8 +197,14 @@ private fun MarkdownBlockView(
                 }
             }
         }
-        is MdBlock.Table -> MarkdownTableView(block, owner, repo, branch, onOpenLink)
-        is MdBlock.ImageBlock -> MarkdownImageView(block.alt, block.url, owner, repo, branch, onOpenLink, block.heightDp)
+        is MdBlock.Table -> MarkdownTableView(block, owner, repo, branch, baseDir, onOpenLink)
+        is MdBlock.ImageBlock -> if (showBadges && MarkdownUrls.isBadge(block.url, block.alt)) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                BadgeImageView(block.alt, block.url, owner, repo, branch, baseDir, onOpenLink)
+            }
+        } else {
+            MarkdownImageView(block.alt, block.url, owner, repo, branch, baseDir, onOpenLink, block.heightDp)
+        }
         MdBlock.ThematicBreak -> Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -198,6 +215,7 @@ private fun MarkdownBlockView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ParagraphView(
     inlines: List<MdInline>,
@@ -205,45 +223,81 @@ private fun ParagraphView(
     owner: String,
     repo: String,
     branch: String,
+    baseDir: String,
     onOpenLink: (String) -> Unit,
+    showBadges: Boolean,
 ) {
     val hasImage = inlines.any { it is MdInline.Image }
     if (!hasImage) {
-        MarkdownInlineText(inlines, style, owner, repo, branch, onOpenLink)
+        MarkdownInlineText(inlines, style, owner, repo, branch, baseDir, onOpenLink)
         return
     }
-    val segments = remember(inlines) {
-        val result = ArrayList<Any>()
+    val chunks = remember(inlines) {
+        val result = ArrayList<ParagraphChunk>()
         val current = ArrayList<MdInline>()
+        val badges = ArrayList<MdInline.Image>()
+        fun flushText() {
+            if (current.isNotEmpty()) {
+                result.add(ParagraphChunk.Text(ArrayList(current)))
+                current.clear()
+            }
+        }
+        fun flushBadges() {
+            if (badges.isNotEmpty()) {
+                result.add(ParagraphChunk.Badges(ArrayList(badges)))
+                badges.clear()
+            }
+        }
+        fun flushTextIfVisible() {
+            if (current.any { it !is MdInline.LineBreak && !(it is MdInline.Text && it.text.isBlank()) }) {
+                flushText()
+            } else {
+                current.clear()
+            }
+        }
         for (inline in inlines) {
             if (inline is MdInline.Image) {
-                if (MarkdownUrls.isDecorativeBadge(inline.url, inline.alt)) continue
-                if (current.isNotEmpty()) {
-                    result.add(ArrayList(current))
-                    current.clear()
+                if (MarkdownUrls.isBadge(inline.url, inline.alt)) {
+                    flushTextIfVisible()
+                    badges.add(inline)
+                } else {
+                    flushTextIfVisible()
+                    flushBadges()
+                    result.add(ParagraphChunk.BlockImage(inline.alt, inline.url))
                 }
-                result.add(inline)
             } else {
                 current.add(inline)
             }
         }
-        if (current.isNotEmpty()) result.add(ArrayList(current))
+        flushTextIfVisible()
+        flushBadges()
         result
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (segment in segments) {
-            when (segment) {
-                is MdInline.Image -> MarkdownImageView(segment.alt, segment.url, owner, repo, branch, onOpenLink)
-                is List<*> -> {
-                    @Suppress("UNCHECKED_CAST")
-                    val nodes = segment.filterIsInstance<MdInline>()
-                    if (nodes.any { it !is MdInline.LineBreak && !(it is MdInline.Text && it.text.isBlank()) }) {
-                        MarkdownInlineText(nodes, style, owner, repo, branch, onOpenLink)
+        chunks.forEach { chunk ->
+            when (chunk) {
+                is ParagraphChunk.Text -> MarkdownInlineText(chunk.inlines, style, owner, repo, branch, baseDir, onOpenLink)
+                is ParagraphChunk.BlockImage -> MarkdownImageView(chunk.alt, chunk.url, owner, repo, branch, baseDir, onOpenLink)
+                is ParagraphChunk.Badges -> if (showBadges) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        chunk.items.forEach { badge ->
+                            BadgeImageView(alt = badge.alt, rawUrl = badge.url, owner = owner, repo = repo, branch = branch, baseDir = baseDir, onOpenLink = onOpenLink)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private sealed interface ParagraphChunk {
+    data class Text(val inlines: List<MdInline>) : ParagraphChunk
+    data class BlockImage(val alt: String, val url: String) : ParagraphChunk
+    data class Badges(val items: List<MdInline.Image>) : ParagraphChunk
 }
 
 @Composable
@@ -253,79 +307,97 @@ private fun MarkdownInlineText(
     owner: String,
     repo: String,
     branch: String,
+    baseDir: String,
     onOpenLink: (String) -> Unit,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
 ) {
     val colors = MochiTheme.colorScheme
-    val linkColor = colors.primary
-    val codeBackground = colors.surfaceContainerHigh
-    val annotated = remember(inlines, owner, repo, branch, linkColor, codeBackground) {
-        buildMarkdownAnnotatedString(inlines, owner, repo, branch, linkColor, codeBackground)
+    val annotated = remember(inlines, owner, repo, branch, baseDir, colors.primary, colors.surfaceContainerHigh) {
+        buildMarkdownAnnotatedString(inlines, owner, repo, branch, baseDir, colors.primary, colors.surfaceContainerHigh)
     }
-    InlineClickableText(annotated = annotated, style = style, modifier = modifier, maxLines = maxLines, onOpenLink = onOpenLink)
+    MarkdownLinkText(annotated = annotated, style = style, modifier = modifier, maxLines = maxLines, onOpenLink = onOpenLink)
 }
 
-private fun buildMarkdownAnnotatedString(
+fun buildMarkdownAnnotatedString(
     inlines: List<MdInline>,
     owner: String,
     repo: String,
     branch: String,
+    baseDir: String,
     linkColor: Color,
     codeBackground: Color,
 ): AnnotatedString {
     return buildAnnotatedString {
-        fun appendNodes(nodes: List<MdInline>, inherited: SpanStyle) {
-            for (node in nodes) {
-                when (node) {
-                    is MdInline.Text -> append(node.text)
-                    is MdInline.LineBreak -> append('\n')
-                    is MdInline.Code -> withStyle(
-                        inherited + SpanStyle(
-                            fontFamily = FontFamily.Monospace,
-                            background = codeBackground,
-                            fontSize = 13.sp,
-                        ),
-                    ) { append(node.text) }
-                    is MdInline.Bold -> withStyle(inherited + SpanStyle(fontWeight = FontWeight.Bold)) {
-                        appendNodes(node.children, inherited + SpanStyle(fontWeight = FontWeight.Bold))
-                    }
-                    is MdInline.Italic -> withStyle(inherited + SpanStyle(fontStyle = FontStyle.Italic)) {
-                        appendNodes(node.children, inherited + SpanStyle(fontStyle = FontStyle.Italic))
-                    }
-                    is MdInline.BoldItalic -> withStyle(inherited + SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
-                        appendNodes(node.children, inherited + SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-                    }
-                    is MdInline.Strike -> withStyle(inherited + SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-                        appendNodes(node.children, inherited + SpanStyle(textDecoration = TextDecoration.LineThrough))
-                    }
-                    is MdInline.Link -> {
-                        val resolved = MarkdownUrls.resolveLink(node.url, owner, repo, branch)
-                        if (resolved != null) {
-                            val linkStyle = inherited + SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
-                            pushStringAnnotation("URL", resolved)
-                            withStyle(linkStyle) {
-                                appendNodes(node.children, linkStyle)
-                            }
-                            pop()
-                        } else {
-                            appendNodes(node.children, inherited)
-                        }
-                    }
-                    is MdInline.Image -> append(if (node.alt.isNotBlank()) "[图片：${node.alt}]" else "[图片]")
-                }
-            }
-        }
-        appendNodes(inlines, SpanStyle())
+        appendMarkdownInlines(inlines, owner, repo, branch, baseDir, linkColor, codeBackground)
     }
 }
 
+fun AnnotatedString.Builder.appendMarkdownInlines(
+    inlines: List<MdInline>,
+    owner: String,
+    repo: String,
+    branch: String,
+    baseDir: String,
+    linkColor: Color,
+    codeBackground: Color,
+    inherited: SpanStyle = SpanStyle(),
+) {
+    fun appendNodes(nodes: List<MdInline>, style: SpanStyle) {
+        for (node in nodes) {
+            when (node) {
+                is MdInline.Text -> append(node.text)
+                is MdInline.LineBreak -> append('\n')
+                is MdInline.Code -> withStyle(
+                    style + SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = codeBackground,
+                        fontSize = 13.sp,
+                    ),
+                ) { append(node.text) }
+                is MdInline.Bold -> {
+                    val next = style + SpanStyle(fontWeight = FontWeight.Bold)
+                    withStyle(next) { appendNodes(node.children, next) }
+                }
+                is MdInline.Italic -> {
+                    val next = style + SpanStyle(fontStyle = FontStyle.Italic)
+                    withStyle(next) { appendNodes(node.children, next) }
+                }
+                is MdInline.BoldItalic -> {
+                    val next = style + SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)
+                    withStyle(next) { appendNodes(node.children, next) }
+                }
+                is MdInline.Strike -> {
+                    val next = style + SpanStyle(textDecoration = TextDecoration.LineThrough)
+                    withStyle(next) { appendNodes(node.children, next) }
+                }
+                is MdInline.Link -> {
+                    val resolved = MarkdownUrls.resolveLink(node.url, owner, repo, branch, baseDir)
+                    if (resolved != null) {
+                        val linkStyle = style + SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
+                        pushStringAnnotation("URL", resolved)
+                        withStyle(linkStyle) {
+                            appendNodes(node.children, linkStyle)
+                        }
+                        pop()
+                    } else {
+                        appendNodes(node.children, style)
+                    }
+                }
+                is MdInline.Image -> append(if (node.alt.isNotBlank()) "[图片：${node.alt}]" else "[图片]")
+            }
+        }
+    }
+    appendNodes(inlines, inherited)
+}
+
 @Composable
-private fun InlineClickableText(
+fun MarkdownLinkText(
     annotated: AnnotatedString,
     style: TextStyle,
-    modifier: Modifier,
-    maxLines: Int,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
     onOpenLink: (String) -> Unit,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -347,6 +419,7 @@ private fun InlineClickableText(
         modifier = modifier.then(clickModifier),
         style = style,
         maxLines = maxLines,
+        overflow = overflow,
         onTextLayout = { layout = it },
     )
 }
@@ -403,7 +476,7 @@ private fun CodeBlockView(language: String, code: String) {
                 style = TextStyle(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
-                    lineHeight = 18.sp,
+                    lineHeight = 19.sp,
                     color = colors.onSurface,
                 ),
                 softWrap = false,
@@ -418,6 +491,7 @@ private fun MarkdownTableView(
     owner: String,
     repo: String,
     branch: String,
+    baseDir: String,
     onOpenLink: (String) -> Unit,
 ) {
     val colors = MochiTheme.colorScheme
@@ -429,7 +503,7 @@ private fun MarkdownTableView(
             maxOf(6, minOf(26, maxOf(maxHeader, maxCell))).toFloat()
         }
     }
-    val cellStyle = MochiTheme.textStyles.footnote.copy(color = colors.onSurface, lineHeight = 20.sp)
+    val cellStyle = MochiTheme.textStyles.footnote.copy(color = colors.onSurface, lineHeight = 21.sp)
     val headerStyle = cellStyle.copy(fontWeight = FontWeight.SemiBold)
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val tableWidth = maxOf(maxWidth, (columns * 112).dp)
@@ -467,6 +541,7 @@ private fun MarkdownTableView(
                                     owner = owner,
                                     repo = repo,
                                     branch = branch,
+                                    baseDir = baseDir,
                                     onOpenLink = onOpenLink,
                                     modifier = contentModifier,
                                 )
@@ -482,33 +557,78 @@ private fun MarkdownTableView(
 }
 
 @Composable
+private fun resolveImageForDisplay(
+    rawUrl: String,
+    owner: String,
+    repo: String,
+    branch: String,
+    baseDir: String,
+): String? {
+    val container = LocalAppContainer.current
+    val resolved = remember(rawUrl, owner, repo, branch, baseDir) {
+        val url = MarkdownUrls.resolveImage(rawUrl, owner, repo, branch, baseDir)
+        if (url != null && url.startsWith("http")) url else container.repository.resolveUrl(url)
+    }
+    return resolved
+}
+
+@Composable
+private fun BadgeImageView(
+    alt: String,
+    rawUrl: String,
+    owner: String,
+    repo: String,
+    branch: String,
+    baseDir: String,
+    onOpenLink: (String) -> Unit,
+) {
+    val colors = MochiTheme.colorScheme
+    val resolvedUrl = resolveImageForDisplay(rawUrl, owner, repo, branch, baseDir)
+    var failed by remember(resolvedUrl) { mutableStateOf(false) }
+    if (resolvedUrl.isNullOrBlank() || failed) {
+        Text(
+            text = alt.ifBlank { "徽章" },
+            style = MochiTheme.textStyles.labelSmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier
+                .clip(MochiCapsuleShape)
+                .background(colors.surfaceContainerHigh)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+        return
+    }
+    AsyncImage(
+        model = resolvedUrl,
+        contentDescription = alt.ifBlank { "徽章" },
+        modifier = Modifier
+            .height(20.dp)
+            .wrapContentWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .clickable(enabled = MarkdownUrls.isImageUrl(resolvedUrl)) { onOpenLink(resolvedUrl) },
+        contentScale = ContentScale.Fit,
+        onError = { failed = true },
+    )
+}
+
+@Composable
 private fun MarkdownImageView(
     alt: String,
     rawUrl: String,
     owner: String,
     repo: String,
     branch: String,
+    baseDir: String,
     onOpenLink: (String) -> Unit,
     heightDp: Int? = null,
 ) {
-    if (MarkdownUrls.isDecorativeBadge(rawUrl, alt)) return
     val colors = MochiTheme.colorScheme
-    val container = LocalAppContainer.current
-    val boxHeight = heightDp?.dp ?: 240.dp
-    val imageHeight = heightDp?.dp ?: 220.dp
-    val resolvedUrl = remember(rawUrl, owner, repo, branch) {
-        val resolved = MarkdownUrls.resolveImage(rawUrl, owner, repo, branch)
-        if (resolved != null && resolved.startsWith("http")) resolved else container.repository.resolveUrl(resolved)
-    }
+    val resolvedUrl = resolveImageForDisplay(rawUrl, owner, repo, branch, baseDir)
     var loaded by remember(resolvedUrl) { mutableStateOf(false) }
     var failed by remember(resolvedUrl) { mutableStateOf(false) }
     LaunchedEffect(resolvedUrl) {
         if (!resolvedUrl.isNullOrBlank()) {
-            delay(12_000)
-            if (!loaded) {
-                loaded = false
-                failed = true
-            }
+            delay(15_000)
+            if (!loaded) failed = true
         }
     }
     val shape = MochiRoundedRectangle(14.dp)
@@ -516,7 +636,7 @@ private fun MarkdownImageView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (heightDp != null) boxHeight else 240.dp)
+                .then(if (heightDp != null) Modifier.height((heightDp + 20).dp) else Modifier.heightIn(min = 80.dp, max = 420.dp))
                 .clip(shape)
                 .background(colors.surfaceContainerHigh)
                 .clickable(enabled = !resolvedUrl.isNullOrBlank()) {
@@ -548,7 +668,11 @@ private fun MarkdownImageView(
                 AsyncImage(
                     model = resolvedUrl,
                     contentDescription = alt.ifBlank { "README 图片" },
-                    modifier = Modifier.fillMaxWidth().height(imageHeight),
+                    modifier = if (heightDp != null) {
+                        Modifier.fillMaxWidth().height(heightDp.dp)
+                    } else {
+                        Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 420.dp)
+                    },
                     contentScale = ContentScale.Fit,
                     onLoading = { loaded = false },
                     onSuccess = {
@@ -572,6 +696,8 @@ private fun MarkdownImageView(
         }
     }
 }
+
+private val MochiCapsuleShape = RoundedCornerShape(50)
 
 private fun List<MdInline>.plainTextLength(): Int {
     fun count(nodes: List<MdInline>): Int = nodes.sumOf { node ->

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { NodeSqliteD1 } from '../packages/adapters/src/node-sqlite.ts';
 import { applyMigrations } from '../packages/adapters/src/migrations.ts';
@@ -8,14 +8,18 @@ import { claimTask, completeTask, enqueueTask, failTask, getTask, reapExpiredTas
 import { anonUserFixture } from './db-fixtures.ts';
 import { FIXED_NOW, setupDb } from './helpers.ts';
 
-const SCHEMA_SQL = readFileSync(resolve(import.meta.dirname, '../migrations/0001_init.sql'), 'utf8');
+const MIGRATION_DIR = resolve(import.meta.dirname, '../migrations');
+const MIGRATIONS = readdirSync(MIGRATION_DIR)
+  .filter((file) => file.endsWith('.sql'))
+  .sort()
+  .map((name) => ({ name, sql: readFileSync(resolve(MIGRATION_DIR, name), 'utf8') }));
 const SEED_SQL = readFileSync(resolve(import.meta.dirname, '../seeds/seed-dev.sql'), 'utf8');
 
 test('db: migrations apply once, are repeatable, and seed-dev.sql is valid and idempotent', async () => {
   const db = new NodeSqliteD1(':memory:');
-  const first = await applyMigrations(db, [{ name: '0001_init.sql', sql: SCHEMA_SQL }]);
-  assert.deepEqual(first, ['0001_init.sql']);
-  const second = await applyMigrations(db, [{ name: '0001_init.sql', sql: SCHEMA_SQL }]);
+  const first = await applyMigrations(db, MIGRATIONS);
+  assert.deepEqual(first, MIGRATIONS.map((migration) => migration.name));
+  const second = await applyMigrations(db, MIGRATIONS);
   assert.deepEqual(second, []);
   await db.exec(SEED_SQL);
   await db.exec(SEED_SQL);
@@ -23,11 +27,13 @@ test('db: migrations apply once, are repeatable, and seed-dev.sql is valid and i
   assert.equal(result.sources, 0);
   assert.equal(result.topics, 0);
   const sources = await db.prepare('SELECT COUNT(*) AS n FROM discovery_sources').first<{ n: number }>();
-  assert.equal(sources?.n, 41);
+  assert.equal(sources?.n, 77);
   const categories = await db.prepare("SELECT COUNT(*) AS n FROM topics WHERE kind = 'category'").first<{ n: number }>();
-  assert.equal(categories?.n, 17);
+  assert.equal(categories?.n, 23);
+  const topics = await db.prepare('SELECT COUNT(*) AS n FROM github_topics').first<{ n: number }>();
+  assert.ok(Number(topics?.n ?? 0) >= 60);
   const applied = await db.prepare('SELECT name FROM schema_migrations').all<{ name: string }>();
-  assert.equal(applied.results.length, 1);
+  assert.equal(applied.results.length, MIGRATIONS.length);
   db.close();
 });
 

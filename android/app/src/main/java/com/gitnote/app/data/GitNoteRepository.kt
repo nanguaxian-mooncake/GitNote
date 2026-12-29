@@ -10,6 +10,7 @@ import com.gitnote.app.core.model.CategoryDto
 import com.gitnote.app.core.model.CollectionDto
 import com.gitnote.app.core.model.DeletedData
 import com.gitnote.app.core.model.FeedChannel
+import com.gitnote.app.core.model.HomeFeedPage
 import com.gitnote.app.core.model.MeDto
 import com.gitnote.app.core.model.PreferencesDto
 import com.gitnote.app.core.model.PreferencesPatch
@@ -104,6 +105,24 @@ class GitNoteRepository(
     }
 
     fun cachedFeedUpdatedAt(signature: String): Long? = db.cachedFeedUpdatedAt(signature)
+
+    fun homeCacheKey(): String = "home_feed_v1"
+
+    fun cachedHomeFeed(): HomeFeedPage? {
+        val raw = db.loadMeta(homeCacheKey()) ?: return null
+        return runCatching { json.decodeFromString<HomeFeedPage>(raw) }.getOrNull()
+    }
+
+    fun cacheHomeFeed(page: HomeFeedPage) {
+        runCatching { db.saveMeta(homeCacheKey(), json.encodeToString(page)) }
+    }
+
+    suspend fun fetchHomeFeed(
+        category: String? = null,
+        language: String? = null,
+        cursor: String? = null,
+        limit: Int = 12,
+    ): ApiResult<HomeFeedPage> = api.homeFeed(category, language, cursor, limit)
 
     suspend fun fetchFeed(
         channel: FeedChannel,

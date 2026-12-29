@@ -50,8 +50,8 @@ test('CLI: migrate, seed, sources, import, tasks, tick, and help', () => {
     const second = runCli(dbPath, ['migrate']);
     assert.match(second, /已是最新/);
     const seeded = runCli(dbPath, ['seed-config']);
-    assert.match(seeded, /categories=17/);
-    assert.match(seeded, /new_sources=41/);
+    assert.match(seeded, /categories=23/);
+    assert.match(seeded, /new_sources=77/);
     const seededAgain = runCli(dbPath, ['seed-config']);
     assert.match(seededAgain, /new_sources=0/);
 
@@ -147,7 +147,7 @@ test('CLI: review workflow, metrics, repos, backup and restore verification', as
     const report = JSON.parse(verifyOut.slice(verifyOut.indexOf('{')));
     assert.deepEqual(report.integrity, ['ok']);
     assert.equal(report.foreign_key_violations, 0);
-    assert.deepEqual(report.migrations, ['0001_init.sql', '0002_github_search_cache.sql', '0003_github_search_items.sql', '0004_readme_content.sql', '0005_ai_service.sql', '0006_user_ai_keys.sql']);
+    assert.deepEqual(report.migrations, ['0001_init.sql', '0002_github_search_cache.sql', '0003_github_search_items.sql', '0004_readme_content.sql', '0005_ai_service.sql', '0006_user_ai_keys.sql', '0007_discovery_recommendation.sql']);
     assert.ok(report.counts.repositories >= 1);
     assert.ok(report.counts.approved_contents >= 1);
     assert.ok(report.counts.feed_pool >= 1);

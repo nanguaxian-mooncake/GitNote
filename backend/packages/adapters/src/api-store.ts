@@ -1,6 +1,8 @@
 import type { Db } from './db.ts';
 import type { FeedCard, GitHubRepo, SearchResultItem } from '../../domain/src/types.ts';
 import { CATEGORY_BY_SLUG, PROMPT_VERSION, SCHEMA_VERSION } from '../../domain/src/config.ts';
+import { CARD_FROM, CARD_SELECT, cardRowWithLanguage, mapCard } from './cards.ts';
+import type { CardRow } from './cards.ts';
 import { GitHubError } from './github.ts';
 
 const MAX_FEED_LIMIT = 50;
@@ -11,7 +13,8 @@ import { buildTemplateContent, inferCategorySlug } from '../../engine-core/src/c
 import { GENERATED_COVER_ASPECT, GENERATED_COVER_HEIGHT, GENERATED_COVER_WIDTH } from '../../engine-core/src/images.ts';
 import { prepareSearchQuery } from '../../engine-core/src/search.ts';
 import type { ContentRow, QualityRow, RepoInput, RepoRow } from './storage.ts';
-import { approveContent, getScoringConfig, insertProjectContent, parseJson, upsertRepository } from './storage.ts';
+import { approveContent, insertProjectContent, parseJson, recordExposures, upsertRepository } from './storage.ts';
+import { applyInteractionSignals, buildHomeFeed, listRecommendedCards } from './recommendation.ts';
 import type { AiProvider } from './ai.ts';
 import type { ReadmeDocumentClient } from './readme-documents.ts';
 import type { SemanticSimilarityOptions } from './similarity-service.ts';
@@ -295,83 +298,6 @@ export async function listTopics(db: Db, options: { category?: string | null; q?
 
 // ---- Feed & cards ----
 
-export interface CardRow {
-  repo_id: string;
-  full_name: string;
-  title_zh: string;
-  tagline_zh: string;
-  category_slug: string;
-  category_name: string | null;
-  stars: number;
-  forks: number;
-  topics_json: string;
-  license_spdx: string | null;
-  repo_pushed_at: number | null;
-  cover_image_id: string | null;
-  source_url: string | null;
-  storage_mode: string | null;
-  cover_width: number | null;
-  cover_height: number | null;
-  cover_aspect: number | null;
-  images_count: number;
-  quality_score: number;
-  popularity_score: number;
-  published_at: number | null;
-  lifecycle: string;
-}
-
-const CARD_SELECT = `
-  fp.repo_id, r.full_name, fp.title_zh, fp.tagline_zh, fp.category_slug, c.name_zh AS category_name,
-  fp.stars, r.forks, fp.topics_json, r.license_spdx, r.repo_pushed_at,
-  pi.id AS cover_image_id, pi.source_url, pi.storage_mode, pi.width AS cover_width, pi.height AS cover_height, pi.aspect_ratio AS cover_aspect,
-  (SELECT COUNT(*) FROM project_images p2 WHERE p2.repo_id = fp.repo_id AND p2.status = 'valid') AS images_count,
-  fp.quality_score, fp.popularity_score, fp.published_at, fp.lifecycle
-`;
-
-const CARD_FROM = `
-  FROM feed_pool fp
-  JOIN repositories r ON r.id = fp.repo_id AND r.deleted_at IS NULL
-  LEFT JOIN topics c ON c.slug = fp.category_slug
-  LEFT JOIN project_images pi ON pi.id = fp.cover_image_id
-`;
-
-export function mapCard(row: CardRow, now: number = nowMs()): FeedCard {
-  const generated = !row.cover_image_id || row.storage_mode === 'generated' || !row.source_url;
-  const cover = generated
-    ? { image_id: row.cover_image_id ?? null, url: `/v1/covers/${row.repo_id}.svg`, width: GENERATED_COVER_WIDTH, height: GENERATED_COVER_HEIGHT, aspect_ratio: GENERATED_COVER_ASPECT, storage_mode: 'generated' }
-    : { image_id: row.cover_image_id, url: row.source_url!, width: row.cover_width, height: row.cover_height, aspect_ratio: row.cover_aspect, storage_mode: row.storage_mode ?? 'external' };
-  const category = CATEGORY_BY_SLUG[row.category_slug];
-  const reasons: string[] = [];
-  if (row.quality_score >= 75) reasons.push('quality_high');
-  if (row.popularity_score >= 60) reasons.push('popular');
-  if (row.published_at && now - row.published_at <= 7 * 86_400_000) reasons.push('fresh');
-  if (row.lifecycle === 'emerging') reasons.push('emerging');
-  if (reasons.length === 0) reasons.push('quality');
-  return {
-    repo_id: row.repo_id,
-    full_name: row.full_name,
-    title_zh: row.title_zh,
-    tagline_zh: row.tagline_zh,
-    category: row.category_name ?? category?.nameZh ?? row.category_slug,
-    category_slug: row.category_slug,
-    language: null,
-    stars: Number(row.stars ?? 0),
-    forks: Number(row.forks ?? 0),
-    topics: parseJson<string[]>(row.topics_json, []),
-    cover,
-    images_count: Number(row.images_count ?? 0),
-    license_spdx: row.license_spdx,
-    repo_pushed_at: isoFromMs(row.repo_pushed_at),
-    rank_reason: reasons,
-  };
-}
-
-function cardRowWithLanguage(row: CardRow & { language?: string | null }, now: number): FeedCard {
-  const card = mapCard(row, now);
-  card.language = row.language ?? null;
-  return card;
-}
-
 export interface FeedQuery {
   channel?: 'recommend' | 'hot' | 'new' | string | null;
   category?: string | null;
@@ -379,12 +305,17 @@ export interface FeedQuery {
   cursor?: string | null;
   limit?: number;
   excludeRepoId?: string | null;
+  userId?: string | null;
 }
 
 export async function listFeedCards(db: Db, query: FeedQuery, now: number = nowMs()): Promise<{ items: FeedCard[]; cursor: string | null; has_more: boolean }> {
   const channel = query.channel ?? 'recommend';
   if (!['recommend', 'hot', 'new'].includes(channel)) throw new ApiError('INVALID_REQUEST', 'channel 仅支持 recommend/hot/new', 400);
   const limit = Math.max(1, Math.min(Number(query.limit ?? 20) || 20, MAX_FEED_LIMIT));
+  if (query.userId) {
+    const ranked = await listRecommendedCards(db, query.userId, { ...query, limit }, now);
+    return { items: ranked.items, cursor: ranked.cursor, has_more: ranked.has_more };
+  }
   const signature = `${channel}|${query.category ?? ''}|${query.language ?? ''}|${query.excludeRepoId ?? ''}`;
   const decoded = decodeCursor(query.cursor);
   if (query.cursor && !decoded) throw new ApiError('INVALID_REQUEST', 'cursor 无效', 400);
@@ -455,6 +386,23 @@ function mapImage(row: ImageRow): Record<string, unknown> {
   };
 }
 
+function normalizeHighlights(raw: unknown): { name: string; detail: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { name: string; detail: string }[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const name = item.trim();
+      if (name) out.push({ name, detail: '' });
+    } else if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+      const detail = typeof obj.detail === 'string' ? obj.detail.trim() : '';
+      if (name || detail) out.push({ name: name || detail, detail: name ? detail : '' });
+    }
+  }
+  return out;
+}
+
 function mapContent(row: ContentRow): Record<string, unknown> {
   const category = CATEGORY_BY_SLUG[row.category_slug];
   return {
@@ -464,7 +412,7 @@ function mapContent(row: ContentRow): Record<string, unknown> {
     tagline_zh: row.tagline_zh,
     summary_zh: row.summary_zh,
     features: parseJson(row.features_json, []),
-    highlights: parseJson(row.highlights_json, []),
+    highlights: normalizeHighlights(parseJson(row.highlights_json, [])),
     use_cases: parseJson(row.use_cases_json, []),
     audience: parseJson(row.audience_json, []),
     tech_stack: parseJson(row.tech_stack_json, []),
@@ -522,6 +470,37 @@ async function similarCards(
   return primary.items;
 }
 
+interface ReleaseDbRow {
+  id?: number;
+  tag: string;
+  name: string | null;
+  html_url: string | null;
+  published_at: number | null;
+  body_excerpt: string | null;
+  is_prerelease: number | boolean;
+}
+
+function mapReleaseRows(rows: ReleaseDbRow[]): Record<string, unknown>[] {
+  const sorted = [...rows].sort((a, b) => {
+    const aTime = a.published_at ?? Number.NEGATIVE_INFINITY;
+    const bTime = b.published_at ?? Number.NEGATIVE_INFINITY;
+    if (aTime !== bTime) return bTime - aTime;
+    return (b.id ?? 0) - (a.id ?? 0);
+  });
+  const latestIndex = sorted.findIndex((row) => !Boolean(row.is_prerelease) && row.published_at != null);
+  return sorted.map((row, index) => ({
+    tag: row.tag,
+    name: row.name,
+    published_at: isoFromMs(row.published_at),
+    html_url: row.html_url,
+    body_excerpt: row.body_excerpt,
+    is_prerelease: Boolean(row.is_prerelease),
+    is_latest: index === latestIndex,
+  }));
+}
+
+const RELEASE_SELECT = 'SELECT id, tag, name, html_url, published_at, body_excerpt, is_prerelease FROM repository_releases WHERE repo_id = ? ORDER BY (published_at IS NULL), published_at DESC, id DESC LIMIT 10';
+
 export async function getRepoDetail(
   db: Db,
   owner: string,
@@ -536,16 +515,7 @@ export async function getRepoDetail(
   if (!content) throw new ApiError('NOT_FOUND', '项目内容尚未发布', 404);
   const score = await db.prepare('SELECT * FROM quality_scores WHERE repo_id = ? ORDER BY computed_at DESC, id DESC LIMIT 1').bind(repo.id).first<QualityRow>();
   const images = (await db.prepare("SELECT * FROM project_images WHERE repo_id = ? AND status = 'valid' ORDER BY is_cover DESC, priority ASC").bind(repo.id).all<ImageRow>()).results;
-  const releases = (
-    await db.prepare('SELECT tag, name, html_url, published_at, body_excerpt, is_prerelease FROM repository_releases WHERE repo_id = ? ORDER BY published_at DESC LIMIT 10').bind(repo.id).all<Record<string, unknown>>()
-  ).results.map((row) => ({
-    tag: row.tag,
-    name: row.name,
-    published_at: isoFromMs(row.published_at as number | null),
-    html_url: row.html_url,
-    body_excerpt: row.body_excerpt,
-    is_prerelease: Boolean(row.is_prerelease),
-  }));
+  const releases = mapReleaseRows((await db.prepare(RELEASE_SELECT).bind(repo.id).all<ReleaseDbRow>()).results);
   const viewer = { liked: false, bookmarked: false, followed: false, bookmark_collection_ids: [] as string[] };
   if (auth) {
     const userId = auth.user.id;
@@ -558,18 +528,6 @@ export async function getRepoDetail(
     viewer.bookmarked = viewer.bookmark_collection_ids.length > 0;
   }
   const similar = await similarCards(db, repo.id, content.category_slug, now, options.semantic);
-  const breakdown = score ? parseJson<Record<string, unknown>>(score.breakdown_json, {}) : {};
-  const scoringConfig = await getScoringConfig(db);
-  const scoreExplanations: Record<string, string> = {
-    quality: `综合质量：按配置版本 v${scoringConfig.version} 的权重，对实用价值、近期活跃、社区、信息完整度、成长与文档呈现加权计算。`,
-    value: '实用价值：结合项目解决的问题、功能清晰度与文档证据给出的 AI 评估分（无 AI 评估时为中性基线）。',
-    popularity: '人气：根据 Star 与 Fork 规模换算的社区关注度，对数压缩避免头部项目独占。',
-    activity: '近期活跃：根据最近提交时间与最近版本发布节奏评估维护活跃程度。',
-    community: '社区：根据贡献者数量与协作情况评估社区参与度。',
-    completeness: '信息完整度：README、许可证、项目主页、Topics、版本发布与简介等基础信息的齐全程度。',
-    growth: '成长：根据近 7 天 Star 增长与项目阶段评估上升趋势。',
-    presentation: '文档呈现：根据项目截图、演示内容、主页与 AI 对 README 表达质量的评估综合计算。',
-  };
   return {
     repo_id: repo.id,
     full_name: repo.full_name,
@@ -590,24 +548,6 @@ export async function getRepoDetail(
     },
     lifecycle: score?.eligibility === 'emerging' ? 'emerging' : repo.lifecycle,
     content: mapContent(content),
-    scores: score
-      ? {
-          quality: score.quality_score,
-          popularity: score.popularity_score,
-          value: score.value_score,
-          activity: score.activity_score,
-          community: score.community_score,
-          completeness: score.completeness_score,
-          growth: score.growth_score,
-          presentation: score.presentation_score,
-          eligibility: score.eligibility,
-          breakdown,
-          weights: scoringConfig.weights,
-          thresholds: scoringConfig.thresholds,
-          formula_notes: scoringConfig.formulaNotes,
-          explanations: scoreExplanations,
-        }
-      : null,
     images: images.map(mapImage),
     releases,
     links: {
@@ -678,6 +618,7 @@ export async function getRepoReadme(
 
   const requestedLangRaw = (options.lang ?? '').trim().toLowerCase();
   const wantsZh = requestedLangRaw === 'zh' || requestedLangRaw === 'zh-cn' || requestedLangRaw === 'zh-hans';
+  const wantsAuto = requestedLangRaw === 'auto';
   const translationRequested = requestedLangRaw.length > 0;
 
   let display: Record<string, unknown>;
@@ -783,6 +724,47 @@ export async function getRepoReadme(
       };
       retryable = true;
     }
+  } else if (wantsAuto) {
+    if (nativeChinese) {
+      display = {
+        language: 'zh',
+        source: 'native_zh',
+        source_label: '原生中文',
+        markdown: nativeChinese.markdown,
+        partial: false,
+        provider: null,
+        model_id: null,
+      };
+      translation = {
+        requested_language: 'auto',
+        status: 'not_needed',
+        target_language: 'zh',
+        error_code: null,
+        retryable: false,
+        partial: false,
+        strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+      };
+    } else {
+      display = {
+        language: sourceLanguage,
+        source: hasRaw ? 'original' : hasContent ? 'fallback_excerpt' : 'empty',
+        source_label: sourceLanguage === 'zh' ? '原文（中文）' : hasContent ? '原文' : '暂无 README',
+        markdown: hasRaw ? originalMarkdown : excerpt,
+        partial: false,
+        provider: null,
+        model_id: null,
+      };
+      translation = {
+        requested_language: 'auto',
+        status: hasContent ? 'not_requested' : 'unavailable',
+        target_language: null,
+        error_code: hasContent ? null : 'readme_missing',
+        retryable: !hasContent,
+        partial: false,
+        strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+      };
+      if (!hasContent) retryable = true;
+    }
   } else {
     display = {
       language: sourceLanguage,
@@ -844,15 +826,8 @@ export async function getRepoReleases(db: Db, owner: string, name: string): Prom
   if (!repo || repo.deleted_at) throw new ApiError('NOT_FOUND', '项目不存在或已下架', 404);
   const content = await db.prepare("SELECT 1 AS ok FROM project_contents WHERE repo_id = ? AND status = 'approved' LIMIT 1").bind(repo.id).first();
   if (!content) throw new ApiError('NOT_FOUND', '项目内容尚未发布', 404);
-  const rows = await db.prepare('SELECT tag, name, html_url, published_at, body_excerpt, is_prerelease FROM repository_releases WHERE repo_id = ? ORDER BY published_at DESC LIMIT 10').bind(repo.id).all<Record<string, unknown>>();
-  return rows.results.map((row) => ({
-    tag: row.tag,
-    name: row.name,
-    published_at: isoFromMs(row.published_at as number | null),
-    html_url: row.html_url,
-    body_excerpt: row.body_excerpt,
-    is_prerelease: Boolean(row.is_prerelease),
-  }));
+  const rows = (await db.prepare(RELEASE_SELECT).bind(repo.id).all<ReleaseDbRow>()).results;
+  return mapReleaseRows(rows);
 }
 
 export async function getRepoSimilar(
@@ -1678,6 +1653,7 @@ export async function recordInteractions(db: Db, userId: string, body: Record<st
   if (body.events.length === 0) return { accepted: 0, duplicates: 0 };
   if (body.events.length > 50) throw new ApiError('INVALID_REQUEST', '单次最多上报 50 条事件', 400);
   const statements: ReturnType<Db['prepare']>[] = [];
+  const eventMetas: { type: string; repo_id: string | null }[] = [];
   let valid = 0;
   for (const raw of body.events) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ApiError('INVALID_REQUEST', '事件格式错误', 400);
@@ -1697,10 +1673,13 @@ export async function recordInteractions(db: Db, userId: string, body: Record<st
         .prepare("INSERT OR IGNORE INTO user_interactions (id, user_id, repo_id, event_type, dwell_ms, source_page, session_id, tags_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?)")
         .bind(id, userId, repoId, type, dwell, sourcePage, sessionId, ts),
     );
+    eventMetas.push({ type, repo_id: repoId });
     valid++;
   }
   const results = await db.batch(statements);
+  const acceptedEvents = eventMetas.filter((_, index) => (results[index]?.meta.changes ?? 0) > 0);
   const accepted = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
+  if (acceptedEvents.length > 0) await applyInteractionSignals(db, userId, acceptedEvents, now);
   return { accepted, duplicates: valid - accepted };
 }
 
@@ -1732,7 +1711,28 @@ export async function recordImpressions(db: Db, userId: string, body: Record<str
     .prepare('INSERT INTO feed_impressions (user_id, day_key, items_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, day_key) DO UPDATE SET items_json = excluded.items_json, updated_at = excluded.updated_at')
     .bind(userId, day, JSON.stringify(merged), now)
     .run();
+  await recordExposures(
+    db,
+    userId,
+    incoming.map((item) => ({
+      repo_id: String(item.repo_id),
+      slot: Array.isArray(item.rank_reason) && typeof item.rank_reason[0] === 'string' ? item.rank_reason[0] : 'feed',
+      position: Number.isFinite(Number(item.position)) ? Number(item.position) : null,
+      session_id: sessionId,
+      shown_at: Number.isFinite(Number(item.shown_at)) ? Number(item.shown_at) : now,
+    })),
+    now,
+  );
   return { accepted: incoming.length, day_key: day };
+}
+
+export async function getHomeFeed(
+  db: Db,
+  userId: string,
+  query: { category?: string | null; language?: string | null; cursor?: string | null; limit?: number | null },
+  now: number = nowMs(),
+): Promise<Awaited<ReturnType<typeof buildHomeFeed>>> {
+  return buildHomeFeed(db, userId, query, now);
 }
 
 export async function getCoverSeed(db: Db, repoId: string): Promise<{ name: string; fullName: string; language: string | null; category: string | null } | null> {

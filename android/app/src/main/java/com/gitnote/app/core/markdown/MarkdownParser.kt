@@ -44,6 +44,7 @@ object MarkdownParser {
     private val SETEXT_RE = Regex("^ {0,3}(=+|-+)[ \\t]*$")
     private val LIST_RE = Regex("^( *)([-+*]|\\d{1,9}[.)])[ \\t]+(.*)$")
     private val QUOTE_RE = Regex("^ {0,3}>[ ]?(.*)$")
+    private val ALERT_MARKER_RE = Regex("^\\s*\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\\]\\s*", RegexOption.IGNORE_CASE)
     private val REF_DEF_RE = Regex("^ {0,3}\\[([^\\]]+)\\]:[ \\t]*<?(\\S+?)>?(?:[ \\t]+[\"'(](.*)[\"')])?[ \\t]*$")
     private val TABLE_DELIM_RE = Regex("^ *\\|? *:?-{2,}:? *(\\| *:?-{2,}:? *)*\\|? *$")
     private val HTML_IMG_RE = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
@@ -141,6 +142,9 @@ object MarkdownParser {
                         break
                     }
                 }
+                if (inner.isNotEmpty()) {
+                    inner[0] = inner[0].replaceFirst(ALERT_MARKER_RE, "")
+                }
                 blocks.add(MdBlock.Quote(parseBlocks(inner, refs)))
                 continue
             }
@@ -235,7 +239,28 @@ object MarkdownParser {
                 }
             }
         }
-        return blocks
+        return coalesceBadges(blocks)
+    }
+
+    private fun coalesceBadges(blocks: List<MdBlock>): List<MdBlock> {
+        val result = ArrayList<MdBlock>(blocks.size)
+        val pending = ArrayList<MdInline.Image>()
+        fun flush() {
+            if (pending.isNotEmpty()) {
+                result.add(MdBlock.Paragraph(pending.toList()))
+                pending.clear()
+            }
+        }
+        for (block in blocks) {
+            if (block is MdBlock.ImageBlock && MarkdownUrls.isBadge(block.url, block.alt)) {
+                pending.add(MdInline.Image(block.alt, block.url))
+            } else {
+                flush()
+                result.add(block)
+            }
+        }
+        flush()
+        return result
     }
 
     private fun joinParagraphLines(lines: List<String>): String {
@@ -350,8 +375,8 @@ object MarkdownParser {
             Regex("<a\\b[^>]*?href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)</a>", RegexOption.IGNORE_CASE),
         ) { match ->
             val href = match.groupValues[1].trim()
-            val label = stripHtml(match.groupValues[2]).replace("\n", " ").trim().ifBlank { href }
-            "[$label]($href)"
+            val label = stripHtml(match.groupValues[2]).replace("\n", " ").trim()
+            if (label.isBlank()) "" else "[$label]($href)"
         }
         blocks.addAll(parseBlocks(parseHtmlInnerLines(withLinks, refs), refs))
         return HtmlBlockResult(blocks, i)
@@ -767,7 +792,28 @@ class InlineParser(private val refs: Map<String, String> = emptyMap()) {
 object MarkdownUrls {
     private val SCHEME_RE = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
-    fun resolveLink(raw: String, owner: String, repo: String, branch: String): String? {
+    private fun resolveRepoRelative(rawPath: String, baseDir: String): String? {
+        val pathOnly = rawPath.substringBefore('#').substringBefore('?').replace('\\', '/').trim()
+        if (pathOnly.isBlank()) return null
+        val segments = ArrayList<String>()
+        val base = baseDir.replace('\\', '/').trim('/')
+        val rootRelative = pathOnly.startsWith("/")
+        if (!rootRelative && base.isNotEmpty()) {
+            base.split('/').forEach { if (it.isNotBlank()) segments.add(it) }
+        }
+        var escaped = false
+        for (segment in pathOnly.removePrefix("/").split('/')) {
+            when (segment) {
+                "", "." -> Unit
+                ".." -> if (segments.isNotEmpty()) segments.removeAt(segments.lastIndex) else escaped = true
+                else -> segments.add(segment.replace(" ", "%20"))
+            }
+        }
+        if (escaped || segments.isEmpty()) return null
+        return segments.joinToString("/")
+    }
+
+    fun resolveLink(raw: String, owner: String, repo: String, branch: String, baseDir: String = ""): String? {
         val url = raw.trim().removeSurrounding("<", ">").trim()
         if (url.isEmpty() || url.startsWith("#")) return null
         val lower = url.lowercase()
@@ -779,15 +825,13 @@ object MarkdownUrls {
         if (SCHEME_RE.containsMatchIn(url)) return null
         if (owner.isBlank() || repo.isBlank()) return null
         val safeBranch = branch.ifBlank { "main" }.trim('/')
-        val path = url.substringBefore('#').removePrefix("./").removePrefix("/")
-        if (path.isBlank()) return null
+        val resolved = resolveRepoRelative(url, baseDir) ?: return null
         val anchor = url.substringAfter('#', "")
-        val encodedPath = path.split('/').filter { it.isNotBlank() }.joinToString("/")
-        val base = "https://github.com/$owner/$repo/blob/$safeBranch/$encodedPath"
+        val base = "https://github.com/$owner/$repo/blob/$safeBranch/$resolved"
         return if (anchor.isNotEmpty()) "$base#$anchor" else base
     }
 
-    fun resolveImage(raw: String, owner: String, repo: String, branch: String): String? {
+    fun resolveImage(raw: String, owner: String, repo: String, branch: String, baseDir: String = ""): String? {
         var url = raw.trim().removeSurrounding("<", ">").trim()
         if (url.isEmpty()) return null
         val lower = url.lowercase()
@@ -808,9 +852,8 @@ object MarkdownUrls {
         if (SCHEME_RE.containsMatchIn(url)) return null
         if (owner.isBlank() || repo.isBlank()) return null
         val safeBranch = branch.ifBlank { "main" }.trim('/')
-        val path = url.substringBefore('#').removePrefix("./").removePrefix("/")
-        if (path.isBlank()) return null
-        return "https://raw.githubusercontent.com/$owner/$repo/$safeBranch/$path"
+        val resolved = resolveRepoRelative(url, baseDir) ?: return null
+        return "https://raw.githubusercontent.com/$owner/$repo/$safeBranch/$resolved"
     }
 
     fun isImageUrl(url: String): Boolean {
@@ -818,18 +861,18 @@ object MarkdownUrls {
         return lower.startsWith("https://") || lower.startsWith("http://")
     }
 
-    fun isDecorativeBadge(rawUrl: String, alt: String = ""): Boolean {
-        val haystack = "${rawUrl.lowercase()} ${alt.lowercase()}"
+    fun isBadge(rawUrl: String, alt: String = ""): Boolean {
+        val lowerUrl = rawUrl.lowercase()
+        val lowerAlt = alt.lowercase()
         val hostPatterns = listOf(
             "img.shields.io", "shields.io", "badgen.net", "badge.fury.io", "codecov.io", "coveralls.io",
-            "travis-ci.", "contrib.rocks", "star-history.", "readme-typing-svg", "opencollective.com",
-            "ko-fi.com", "patreon.com", "snyk.io", "sonarcloud.io", "deepwiki.com", "visitor-badge",
-            "seeyoufarm.com", "komarev.com", "github-readme-stats", "github-profile-trophy",
-            "github.com/" + "" + "actions/workflows", "api.producthunt.com/widgets",
+            "travis-ci.", "actions/workflows", "api.producthunt.com/widgets", "visitor-badge",
+            "komarev.com", "seeyoufarm.com",
         )
-        if (hostPatterns.any { haystack.contains(it) }) return true
-        if (Regex("/badges?/").containsMatchIn(haystack)) return true
-        if (Regex("\\bbadge\\b|\\bbadges\\b").containsMatchIn(haystack)) return true
+        if (hostPatterns.any { lowerUrl.contains(it) }) return true
+        if (Regex("/badges?/").containsMatchIn(lowerUrl)) return true
+        if (lowerUrl.contains("badge.svg") || lowerUrl.contains("badge.png")) return true
+        if (Regex("\\bbadge\\b|\\bbadges\\b|徽章").containsMatchIn(lowerAlt)) return true
         return false
     }
 }

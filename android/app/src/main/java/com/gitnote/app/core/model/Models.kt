@@ -1,7 +1,19 @@
 package com.gitnote.app.core.model
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 
 enum class FeedChannel(val apiValue: String, val label: String) {
     RECOMMEND("recommend", "推荐"),
@@ -90,6 +102,53 @@ data class FeedPageData(
 )
 
 @Serializable
+data class HomeModuleDto(
+    val id: String,
+    val title: String = "",
+    val subtitle: String = "",
+    val layout: String = "grid",
+    val items: List<CardDto> = emptyList(),
+)
+
+@Serializable
+data class HomeCollectionDto(
+    val slug: String,
+    val title: String = "",
+    val description: String = "",
+    val layout: String = "horizontal",
+    val items: List<CardDto> = emptyList(),
+)
+
+@Serializable
+data class HomeAlgorithmsDto(
+    val personalization: String = "rules_v2",
+    val ranking: String = "",
+)
+
+@Serializable
+data class HomeFeedData(
+    val modules: List<HomeModuleDto> = emptyList(),
+    val collections: List<HomeCollectionDto> = emptyList(),
+    val items: List<CardDto> = emptyList(),
+    val cursor: String? = null,
+    @SerialName("has_more") val hasMore: Boolean = false,
+    val personalization: String = "cold_start",
+    @SerialName("generated_at") val generatedAt: String? = null,
+    val algorithms: HomeAlgorithmsDto = HomeAlgorithmsDto(),
+)
+
+@Serializable
+data class HomeFeedPage(
+    val modules: List<HomeModuleDto> = emptyList(),
+    val collections: List<HomeCollectionDto> = emptyList(),
+    val items: List<CardDto> = emptyList(),
+    val cursor: String? = null,
+    @SerialName("has_more") val hasMore: Boolean = false,
+    val personalization: String = "cold_start",
+    @SerialName("generated_at") val generatedAt: String? = null,
+)
+
+@Serializable
 data class SearchPageData(
     val items: List<CardDto> = emptyList(),
     val mode: String = "none",
@@ -122,8 +181,42 @@ data class StatsDto(
 @Serializable
 data class ContentFeatureDto(
     val name: String,
-    val detail: String,
+    val detail: String = "",
 )
+
+object HighlightListSerializer : KSerializer<List<ContentFeatureDto>> {
+    private val delegate = ListSerializer(ContentFeatureDto.serializer())
+    override val descriptor: SerialDescriptor = delegate.descriptor
+
+    override fun deserialize(decoder: Decoder): List<ContentFeatureDto> {
+        val jsonDecoder = decoder as? JsonDecoder ?: return delegate.deserialize(decoder)
+        val element = jsonDecoder.decodeJsonElement()
+        if (element !is JsonArray) return emptyList()
+        val out = ArrayList<ContentFeatureDto>()
+        for (item in element) {
+            when (item) {
+                is JsonPrimitive -> item.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    out.add(ContentFeatureDto(name = it, detail = ""))
+                }
+                is JsonObject -> runCatching { jsonDecoder.json.decodeFromJsonElement(ContentFeatureDto.serializer(), item) }
+                    .getOrNull()
+                    ?.let { parsed ->
+                        val name = parsed.name.trim()
+                        val detail = parsed.detail.trim()
+                        if (name.isNotEmpty() || detail.isNotEmpty()) {
+                            out.add(ContentFeatureDto(name = name.ifEmpty { detail }, detail = if (name.isEmpty()) "" else detail))
+                        }
+                    }
+                is JsonElement -> Unit
+            }
+        }
+        return out
+    }
+
+    override fun serialize(encoder: Encoder, value: List<ContentFeatureDto>) {
+        delegate.serialize(encoder, value)
+    }
+}
 
 @Serializable
 data class ContentDto(
@@ -133,7 +226,8 @@ data class ContentDto(
     @SerialName("tagline_zh") val taglineZh: String,
     @SerialName("summary_zh") val summaryZh: String,
     val features: List<ContentFeatureDto> = emptyList(),
-    val highlights: List<String> = emptyList(),
+    @Serializable(with = HighlightListSerializer::class)
+    val highlights: List<ContentFeatureDto> = emptyList(),
     @SerialName("use_cases") val useCases: List<String> = emptyList(),
     val audience: List<String> = emptyList(),
     @SerialName("tech_stack") val techStack: List<String> = emptyList(),
@@ -146,23 +240,6 @@ data class ContentDto(
     @SerialName("model_id") val modelId: String? = null,
     @SerialName("prompt_version") val promptVersion: String? = null,
     val confidence: Float = 0f,
-)
-
-@Serializable
-data class ScoresDto(
-    val quality: Float = 0f,
-    val popularity: Float = 0f,
-    val value: Float = 0f,
-    val activity: Float = 0f,
-    val community: Float = 0f,
-    val completeness: Float = 0f,
-    val growth: Float = 0f,
-    val presentation: Float = 0f,
-    val eligibility: String = "publish",
-    val weights: Map<String, Float> = emptyMap(),
-    val thresholds: Map<String, Float> = emptyMap(),
-    @SerialName("formula_notes") val formulaNotes: String? = null,
-    val explanations: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -187,6 +264,7 @@ data class ReleaseDto(
     @SerialName("html_url") val htmlUrl: String? = null,
     @SerialName("body_excerpt") val bodyExcerpt: String? = null,
     @SerialName("is_prerelease") val isPrerelease: Boolean = false,
+    @SerialName("is_latest") val isLatest: Boolean = false,
 )
 
 @Serializable
@@ -224,7 +302,6 @@ data class RepoDetailDto(
     val stats: StatsDto = StatsDto(),
     val lifecycle: String? = null,
     val content: ContentDto,
-    val scores: ScoresDto? = null,
     val images: List<ImageDto> = emptyList(),
     val releases: List<ReleaseDto> = emptyList(),
     val links: LinksDto = LinksDto(),

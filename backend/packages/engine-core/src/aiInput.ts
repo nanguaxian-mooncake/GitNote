@@ -20,6 +20,7 @@ export function buildAiContentInput(args: {
     default_branch: string;
   };
   readmeExcerpt: string;
+  readmeHeadings?: string[];
   releases: { tag: string; name: string | null; body: string | null }[];
   filesSummary?: string[];
   imageNotes?: string[];
@@ -46,6 +47,7 @@ export function buildAiContentInput(args: {
       default_branch: args.repo.default_branch,
     },
     readme_excerpt: args.readmeExcerpt.slice(0, 5000),
+    readme_headings: (args.readmeHeadings ?? []).slice(0, 40),
     release_excerpt: releaseExcerpt,
     files_summary: (args.filesSummary ?? []).slice(0, 30),
     image_notes: (args.imageNotes ?? []).slice(0, 10),

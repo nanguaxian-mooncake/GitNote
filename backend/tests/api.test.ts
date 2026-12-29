@@ -38,10 +38,10 @@ function jsonInit(method: string, body: unknown, token?: string): RequestInit {
 }
 
 const AI_CONFIGS: Record<string, Record<string, unknown>> = {
-  'acme/notely': { title_zh: 'notely 轻量笔记工具', tagline_zh: '轻量高效的本地优先开源工具', category: 'Android', topics: ['kotlin', 'android', 'note-taking'], value_score: 85 },
-  'acme/cli-kit': { title_zh: 'clikit 命令行工具', tagline_zh: '高效命令行工作流', category: '开发工具', topics: ['cli', 'typescript', 'developer-tools'], value_score: 80 },
-  'acme/chat-llm': { title_zh: 'chatllm AI 助手', tagline_zh: '本地运行的大模型对话工具', category: 'AI', topics: ['ai', 'llm', 'python'], value_score: 88 },
-  'acme/lowconf': { title_zh: 'lowconf 测试草稿', tagline_zh: '等待人工审核的内容', category: 'Android', topics: ['kotlin', 'android', 'notes'], value_score: 70, confidence: 0.4 },
+  'acme/notely': { title_zh: 'notely 轻量笔记工具', tagline_zh: '轻量高效的本地优先开源工具', category: 'Android', topics: ['kotlin', 'android', 'note-taking'] },
+  'acme/cli-kit': { title_zh: 'clikit 命令行工具', tagline_zh: '高效命令行工作流', category: '开发工具', topics: ['cli', 'typescript', 'developer-tools'] },
+  'acme/chat-llm': { title_zh: 'chatllm AI 助手', tagline_zh: '本地运行的大模型对话工具', category: 'AI', topics: ['ai', 'llm', 'python'] },
+  'acme/lowconf': { title_zh: 'lowconf 测试草稿', tagline_zh: '等待人工审核的内容', category: 'Android', topics: ['kotlin', 'android', 'notes'], confidence: 0.4 },
 };
 
 interface Seeded {
@@ -151,7 +151,7 @@ test('API: health, config, categories, topics, and caching headers', async () =>
   const categories = await call(handler, '/v1/categories');
   assert.equal(categories.status, 200);
   assert.equal(categories.headers.get('cache-control'), 'public, max-age=300');
-  assert.equal(categories.body?.data.items.length, 17);
+  assert.equal(categories.body?.data.items.length, 23);
   const android = categories.body?.data.items.find((item: { slug: string }) => item.slug === 'android');
   assert.equal(android.repo_count, 1);
   const devtools = categories.body?.data.items.find((item: { slug: string }) => item.slug === 'developer-tools');
@@ -341,14 +341,12 @@ test('API: detail, sub-resources, viewer state, cache headers, and cover SVG', a
   assert.equal(data.images[0].url.includes('raw.githubusercontent.com'), true);
   assert.equal(data.releases.length, 3);
   assert.equal(data.releases[0].tag, 'v1.2.0');
+  assert.equal(data.releases[0].is_latest, true);
+  assert.equal(data.releases[1].is_latest, false);
+  assert.equal('scores' in data, false);
   assert.equal(data.links.github, 'https://github.com/acme/notely');
   assert.equal(data.readme.has_excerpt, true);
   assert.equal(data.viewer.bookmarked, false);
-  assert.ok(data.scores.quality >= 55);
-  assert.ok(data.scores.weights.value > 0);
-  assert.ok(data.scores.explanations.quality.includes('综合质量'));
-  assert.ok(data.scores.explanations.value.includes('实用价值'));
-  assert.equal(data.scores.formula_notes.length > 0, true);
   assert.ok(data.similar.length >= 2);
   assert.ok(data.similar.every((item: { repo_id: string }) => item.repo_id !== ids.notely));
 
@@ -363,6 +361,8 @@ test('API: detail, sub-resources, viewer state, cache headers, and cover SVG', a
   assert.ok(readme.body?.data.excerpt.includes('Notely'));
   const releases = await call(handler, '/v1/repos/acme/notely/releases');
   assert.equal(releases.body?.data.items.length, 3);
+  assert.equal(releases.body?.data.items[0].is_latest, true);
+  assert.equal(releases.body?.data.items[1].is_latest, false);
   const similar = await call(handler, '/v1/repos/acme/notely/similar');
   assert.ok(similar.body?.data.items.length >= 2);
   const stats = await call(handler, '/v1/repos/acme/notely/stats');

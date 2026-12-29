@@ -120,6 +120,34 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun groups_html_badges_into_one_paragraph() {
+        val blocks = MarkdownParser.parse(
+            """
+            <p>
+              <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
+              <img alt="No account" src="https://img.shields.io/badge/no%20account-none-green">
+            </p>
+            """.trimIndent(),
+        )
+        assertTrue(blocks.none { it is MdBlock.ImageBlock })
+        val paragraph = blocks.filterIsInstance<MdBlock.Paragraph>().single()
+        assertEquals(2, paragraph.inlines.filterIsInstance<MdInline.Image>().size)
+    }
+
+    @Test
+    fun strips_github_alert_marker_inside_quotes() {
+        val blocks = MarkdownParser.parse(
+            """
+            > [!WARNING]
+            > Do not use in production.
+            """.trimIndent(),
+        )
+        val quote = blocks.single() as MdBlock.Quote
+        val paragraph = quote.blocks.single() as MdBlock.Paragraph
+        assertEquals("Do not use in production.", paragraph.plainText().trim())
+    }
+
+    @Test
     fun resolves_relative_and_unsafe_urls() {
         assertEquals(
             "https://raw.githubusercontent.com/acme/notely/main/docs/a.png",
@@ -163,11 +191,38 @@ class MarkdownParserTest {
     }
 
     @Test
-    fun identifies_decorative_badges_but_keeps_screenshots() {
-        assertTrue(MarkdownUrls.isDecorativeBadge("https://img.shields.io/badge/Python-snow", "Python"))
-        assertTrue(MarkdownUrls.isDecorativeBadge("https://readme-typing-svg.demolab.com?lines=Hello", "typing"))
-        assertTrue(MarkdownUrls.isDecorativeBadge("https://api.producthunt.com/widgets/embed-image/v1/featured.svg", "Product Hunt"))
-        assertTrue(!MarkdownUrls.isDecorativeBadge("https://cdn.example.com/docs/screenshot.png", "应用截图"))
+    fun identifies_badges_but_keeps_screenshots() {
+        assertTrue(MarkdownUrls.isBadge("https://img.shields.io/badge/Python-snow", "Python"))
+        assertTrue(MarkdownUrls.isBadge("https://github.com/acme/notely/actions/workflows/ci.yml/badge.svg", "CI"))
+        assertTrue(MarkdownUrls.isBadge("https://api.producthunt.com/widgets/embed-image/v1/featured.svg", "Product Hunt"))
+        assertTrue(!MarkdownUrls.isBadge("https://cdn.example.com/docs/screenshot.png", "应用截图"))
+        assertTrue(!MarkdownUrls.isBadge("https://github.com/acme/notely", "项目主页"))
+    }
+
+    @Test
+    fun resolves_relative_urls_against_readme_directory() {
+        assertEquals(
+            "https://raw.githubusercontent.com/acme/notely/main/docs/images/a.png",
+            MarkdownUrls.resolveImage("./images/a.png", "acme", "notely", "main", baseDir = "docs"),
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/acme/notely/main/docs/assets/logo.png",
+            MarkdownUrls.resolveImage("../assets/logo.png", "acme", "notely", "main", baseDir = "docs/zh"),
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/acme/notely/main/assets/logo.png",
+            MarkdownUrls.resolveImage("../../assets/logo.png", "acme", "notely", "main", baseDir = "docs/zh"),
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/acme/notely/main/cover.png",
+            MarkdownUrls.resolveImage("/cover.png", "acme", "notely", "main", baseDir = "docs"),
+        )
+        assertNull(MarkdownUrls.resolveImage("../../escape.png", "acme", "notely", "main", baseDir = "docs"))
+
+        assertEquals(
+            "https://github.com/acme/notely/blob/main/docs/guide/start.md#install",
+            MarkdownUrls.resolveLink("./guide/start.md#install", "acme", "notely", "main", baseDir = "docs"),
+        )
     }
 
     private fun MdBlock.Heading.plainText(): String = inlines.plain()

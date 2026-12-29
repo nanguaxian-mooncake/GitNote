@@ -9,26 +9,39 @@ export function buildSearchQuery(sourceType: string, params: Record<string, unkn
   const language = typeof params.language === 'string' ? params.language.trim() : '';
   const keyword = typeof params.keyword === 'string' ? params.keyword.trim() : '';
   const minStars = Number(params.min_stars ?? NaN);
+  const maxStars = Number(params.max_stars ?? NaN);
+  const createdDays = Number(params.created_days ?? NaN);
+  const pushedDays = Number(params.pushed_days ?? NaN);
+  const daysAgo = (days: number) => formatDateUtc(now - days * 86_400_000);
+  const extra: string[] = [];
+  if (Number.isFinite(maxStars) && maxStars >= 0) extra.push(`stars:<=${maxStars}`);
   switch (sourceType) {
     case 'SEARCH_TOPIC_NEW': {
-      const since = formatDateUtc(now - 7 * 86_400_000);
+      const since = daysAgo(Number.isFinite(createdDays) && createdDays > 0 ? createdDays : 7);
       const stars = Number.isFinite(minStars) ? minStars : 20;
-      return `topic:${topic} created:>=${since} stars:>=${stars} fork:false archived:false`;
+      return `topic:${topic} created:>=${since} stars:>=${stars}${extra.length ? ` ${extra.join(' ')}` : ''} fork:false archived:false`;
     }
     case 'SEARCH_TOPIC_TOP': {
-      const since = formatDateUtc(now - 30 * 86_400_000);
+      const since = daysAgo(Number.isFinite(pushedDays) && pushedDays > 0 ? pushedDays : 30);
       const stars = Number.isFinite(minStars) ? minStars : 300;
-      return `topic:${topic} stars:>=${stars} pushed:>=${since} fork:false archived:false`;
+      return `topic:${topic} stars:>=${stars}${extra.length ? ` ${extra.join(' ')}` : ''} pushed:>=${since} fork:false archived:false`;
     }
     case 'SEARCH_LANGUAGE_ACTIVE': {
-      const since = formatDateUtc(now - 3 * 86_400_000);
+      const since = daysAgo(Number.isFinite(pushedDays) && pushedDays > 0 ? pushedDays : 3);
       const stars = Number.isFinite(minStars) ? minStars : 100;
-      return `language:${language} pushed:>=${since} stars:>=${stars} fork:false archived:false`;
+      return `language:${language} pushed:>=${since} stars:>=${stars}${extra.length ? ` ${extra.join(' ')}` : ''} fork:false archived:false`;
     }
     case 'SEARCH_KEYWORD': {
-      const since = formatDateUtc(now - 60 * 86_400_000);
+      const since = daysAgo(Number.isFinite(pushedDays) && pushedDays > 0 ? pushedDays : 60);
       const stars = Number.isFinite(minStars) ? minStars : 50;
-      return `${keyword} stars:>=${stars} pushed:>=${since} fork:false archived:false`;
+      return `${keyword} stars:>=${stars}${extra.length ? ` ${extra.join(' ')}` : ''} pushed:>=${since} fork:false archived:false`;
+    }
+    case 'SEARCH_GROWTH': {
+      const createdSince = daysAgo(Number.isFinite(createdDays) && createdDays > 0 ? createdDays : 90);
+      const pushedSince = daysAgo(Number.isFinite(pushedDays) && pushedDays > 0 ? pushedDays : 7);
+      const stars = Number.isFinite(minStars) ? minStars : 30;
+      const topicPart = topic ? `topic:${topic} ` : '';
+      return `${topicPart}created:>=${createdSince} stars:>=${stars}${extra.length ? ` ${extra.join(' ')}` : ''} pushed:>=${pushedSince} fork:false archived:false`;
     }
     default:
       return '';

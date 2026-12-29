@@ -142,6 +142,14 @@ test('README: detects language and native Chinese README files', async () => {
   assert.equal(zh.data.html_allowed, false);
   assert.equal(translator.calls(), 0);
 
+  const auto = await call(handler, '/v1/repos/acme/notely/readme?lang=auto');
+  assert.equal(auto.status, 200, auto.text);
+  assert.equal(auto.data.display.source, 'native_zh');
+  assert.equal(auto.data.display.language, 'zh');
+  assert.ok(auto.data.display.markdown.includes('本地优先笔记应用'));
+  assert.equal(auto.data.translation.status, 'not_needed');
+  assert.equal(translator.calls(), 0);
+
   const original = await call(handler, '/v1/repos/acme/notely/readme?lang=original');
   assert.equal(original.data.display.source, 'original');
   assert.ok(original.data.display.markdown.includes('Notely is a lightweight notes app'));
@@ -151,6 +159,20 @@ test('README: detects language and native Chinese README files', async () => {
   assert.equal(legacy.data.translation.status, 'not_requested');
   assert.ok(legacy.data.excerpt.includes('Notely'));
   assert.ok(legacy.data.markdown.includes('## Installation'));
+});
+
+test('README: auto language falls back to default README without triggering translation', async () => {
+  const { db, github } = await seedRepo('acme/notely');
+  const translator = makeTranslator();
+  const handler = createApiHandler({ db, env: { APP_ENV: 'test', github, translator: translator.provider, now: () => FIXED_NOW } });
+  const auto = await call(handler, '/v1/repos/acme/notely/readme?lang=auto');
+  assert.equal(auto.status, 200, auto.text);
+  assert.equal(auto.data.display.source, 'original');
+  assert.ok(auto.data.display.markdown.includes('Notely is a lightweight notes app'));
+  assert.equal(auto.data.translation.status, 'not_requested');
+  assert.equal(translator.calls(), 0);
+  assert.ok(auto.data.languages.some((item: { code: string; source: string }) => item.code === 'zh' && item.source === 'ai_translation'));
+  assert.ok(auto.data.languages.some((item: { code: string; source: string }) => item.code === 'original' && item.source === 'original'));
 });
 
 test('README: real translation path preserves code, links, images and caches result', async () => {

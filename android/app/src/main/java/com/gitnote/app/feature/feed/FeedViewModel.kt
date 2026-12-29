@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.gitnote.app.core.datastore.SettingsStore
 import com.gitnote.app.core.model.CardDto
 import com.gitnote.app.core.model.FeedChannel
+import com.gitnote.app.core.model.HomeCollectionDto
+import com.gitnote.app.core.model.HomeFeedPage
+import com.gitnote.app.core.model.HomeModuleDto
 import com.gitnote.app.core.network.ApiResult
 import com.gitnote.app.data.GitNoteRepository
 import kotlinx.coroutines.Job
@@ -18,6 +21,10 @@ import kotlinx.coroutines.launch
 data class FeedUiState(
     val channel: FeedChannel = FeedChannel.RECOMMEND,
     val items: List<CardDto> = emptyList(),
+    val modules: List<HomeModuleDto> = emptyList(),
+    val collections: List<HomeCollectionDto> = emptyList(),
+    val personalization: String = "",
+    val homeMode: Boolean = true,
     val loadingInitial: Boolean = true,
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
@@ -42,11 +49,7 @@ class FeedViewModel(
     val messages = _messages.asSharedFlow()
 
     private var cursor: String? = null
-    private var exploreCursor: String? = null
-    private var topicCursor: String? = null
-    private var exploreHasMore: Boolean = false
-    private var topicHasMore: Boolean = false
-    private var currentBlended: Boolean = false
+    private var currentHome: Boolean = true
     private var currentSignature: String = ""
     private var currentTopics: List<String> = emptyList()
     private var requestSeq: Int = 0
@@ -65,6 +68,10 @@ class FeedViewModel(
             it.copy(
                 channel = channel,
                 items = emptyList(),
+                modules = emptyList(),
+                collections = emptyList(),
+                personalization = "",
+                homeMode = channel == FeedChannel.RECOMMEND,
                 loadingInitial = true,
                 refreshing = false,
                 loadingMore = false,
@@ -102,20 +109,24 @@ class FeedViewModel(
         val topics = settings.onboardingTopics
         val channel = _state.value.channel
         currentTopics = topics
-        currentBlended = channel == FeedChannel.RECOMMEND && topics.isNotEmpty()
-        currentSignature = if (currentBlended) {
-            "forYou|${topics.joinToString(",")}"
-        } else {
-            repository.feedSignature(channel, null)
-        }
-        _state.update { it.copy(interestTopic = if (currentBlended) topics.firstOrNull() else null) }
+        currentHome = channel == FeedChannel.RECOMMEND
 
+        if (currentHome) {
+            doReloadHome(seq, isRefresh)
+            return
+        }
+
+        currentSignature = repository.feedSignature(channel, null)
+        _state.update { it.copy(interestTopic = null) }
         val hidden = repository.hiddenRepoIds()
         val cached = repository.cachedFeed(currentSignature).filterNot { it.repoId in hidden }
         if (cached.isNotEmpty() && (!isRefresh || _state.value.items.isEmpty())) {
             _state.update {
                 it.copy(
                     items = cached,
+                    modules = emptyList(),
+                    collections = emptyList(),
+                    homeMode = false,
                     loadingInitial = false,
                     fromCache = true,
                     error = "",
@@ -125,27 +136,25 @@ class FeedViewModel(
                 )
             }
         } else if (!isRefresh && cached.isEmpty()) {
-            _state.update { it.copy(loadingInitial = true, error = "", errorOffline = false, fromCache = false) }
+            _state.update { it.copy(loadingInitial = true, error = "", errorOffline = false, fromCache = false, homeMode = false) }
         }
         if (seq != requestSeq) return
 
-        val pageResult = fetchFirstPage(channel, topics, currentBlended, hidden)
-        if (seq != requestSeq) return
-
-        when (pageResult) {
-            is FirstPageResult.Success -> {
-                val page = pageResult.page
-                if (page.items.isNotEmpty()) {
-                    repository.cacheFeedPage(currentSignature, page.items, replace = true)
+        when (val result = repository.fetchFeed(channel, null, null, PAGE_SIZE)) {
+            is ApiResult.Success -> {
+                val page = result.value
+                val items = page.items.filterNot { it.repoId in hidden }
+                if (items.isNotEmpty()) {
+                    repository.cacheFeedPage(currentSignature, items, replace = true)
                 }
                 cursor = page.cursor
-                exploreCursor = page.exploreCursor
-                topicCursor = page.topicCursor
-                exploreHasMore = page.exploreHasMore
-                topicHasMore = page.topicHasMore
                 _state.update {
                     it.copy(
-                        items = page.items,
+                        items = items,
+                        modules = emptyList(),
+                        collections = emptyList(),
+                        personalization = "",
+                        homeMode = false,
                         loadingInitial = false,
                         refreshing = false,
                         loadingMore = false,
@@ -159,7 +168,7 @@ class FeedViewModel(
                 }
                 reportedImpressions.clear()
             }
-            is FirstPageResult.Failure -> {
+            is ApiResult.Failure -> {
                 val hasItems = _state.value.items.isNotEmpty()
                 if (hasItems) {
                     _state.update {
@@ -176,8 +185,8 @@ class FeedViewModel(
                         it.copy(
                             loadingInitial = false,
                             refreshing = false,
-                            error = pageResult.message,
-                            errorOffline = pageResult.offline,
+                            error = result.message,
+                            errorOffline = result is ApiResult.NetworkError,
                         )
                     }
                 }
@@ -185,110 +194,99 @@ class FeedViewModel(
         }
     }
 
-    private suspend fun fetchFirstPage(
-        channel: FeedChannel,
-        topics: List<String>,
-        blended: Boolean,
-        hidden: Set<String>,
-    ): FirstPageResult {
-        if (!blended) {
-            return when (val result = repository.fetchFeed(channel, null, null, PAGE_SIZE)) {
-                is ApiResult.Success -> {
-                    val items = result.value.items.filterNot { it.repoId in hidden }
-                    FirstPageResult.Success(
-                        FirstPage(
-                            items = items,
-                            cursor = result.value.cursor,
-                            hasMore = result.value.hasMore,
-                        ),
+    private suspend fun doReloadHome(seq: Int, isRefresh: Boolean) {
+        currentSignature = repository.homeCacheKey()
+        _state.update { it.copy(interestTopic = null, homeMode = true) }
+        val hidden = repository.hiddenRepoIds()
+        val cached = repository.cachedHomeFeed()
+        val cachedModules = cached?.modules?.map { module -> module.copy(items = module.items.filterNot { it.repoId in hidden }) }?.filter { it.items.isNotEmpty() }.orEmpty()
+        val cachedCollections = cached?.collections?.map { collection -> collection.copy(items = collection.items.filterNot { it.repoId in hidden }) }?.filter { it.items.isNotEmpty() }.orEmpty()
+        val cachedItems = cached?.items?.filterNot { it.repoId in hidden }.orEmpty()
+        val hasCached = cached != null && (cachedModules.isNotEmpty() || cachedCollections.isNotEmpty() || cachedItems.isNotEmpty())
+        if (hasCached && (!isRefresh || (_state.value.modules.isEmpty() && _state.value.collections.isEmpty() && _state.value.items.isEmpty()))) {
+            _state.update {
+                it.copy(
+                    modules = cachedModules,
+                    collections = cachedCollections,
+                    items = cachedItems,
+                    personalization = cached!!.personalization,
+                    homeMode = true,
+                    loadingInitial = false,
+                    fromCache = true,
+                    error = "",
+                    errorOffline = false,
+                    loadMoreFailed = false,
+                    loadMoreError = "",
+                )
+            }
+        } else if (!isRefresh && !hasCached) {
+            _state.update { it.copy(loadingInitial = true, error = "", errorOffline = false, fromCache = false) }
+        }
+        if (seq != requestSeq) return
+
+        when (val result = repository.fetchHomeFeed(category = null, language = null, cursor = null, limit = HOME_PAGE_SIZE)) {
+            is ApiResult.Success -> {
+                val page = result.value
+                val modules = page.modules.map { module -> module.copy(items = module.items.filterNot { it.repoId in hidden }) }.filter { it.items.isNotEmpty() }
+                val collections = page.collections.map { collection -> collection.copy(items = collection.items.filterNot { it.repoId in hidden }) }.filter { it.items.isNotEmpty() }
+                val items = page.items.filterNot { it.repoId in hidden }
+                val cachePage = HomeFeedPage(
+                    modules = modules,
+                    collections = collections,
+                    items = items,
+                    cursor = page.cursor,
+                    hasMore = page.hasMore,
+                    personalization = page.personalization,
+                    generatedAt = page.generatedAt,
+                )
+                if (modules.isNotEmpty() || collections.isNotEmpty() || items.isNotEmpty()) {
+                    repository.cacheHomeFeed(cachePage)
+                }
+                cursor = page.cursor
+                _state.update {
+                    it.copy(
+                        modules = modules,
+                        collections = collections,
+                        items = items,
+                        personalization = page.personalization,
+                        homeMode = true,
+                        loadingInitial = false,
+                        refreshing = false,
+                        loadingMore = false,
+                        hasMore = page.hasMore && page.cursor != null,
+                        loadMoreFailed = false,
+                        loadMoreError = "",
+                        error = "",
+                        errorOffline = false,
+                        fromCache = false,
                     )
                 }
-                is ApiResult.Failure -> FirstPageResult.Failure(result.message, result is ApiResult.NetworkError)
+                reportedImpressions.clear()
             }
-        }
-        val topic = topics.first()
-        val categoryResult = repository.fetchFeed(FeedChannel.RECOMMEND, topic, null, 12)
-        val exploreResult = repository.fetchFeed(FeedChannel.RECOMMEND, null, null, 12)
-        return when {
-            categoryResult is ApiResult.Success && exploreResult is ApiResult.Success -> {
-                val merged = mergeInterleaved(categoryResult.value.items, exploreResult.value.items, hidden)
-                FirstPageResult.Success(
-                    FirstPage(
-                        items = merged,
-                        cursor = null,
-                        hasMore = exploreResult.value.hasMore || categoryResult.value.hasMore,
-                        exploreCursor = exploreResult.value.cursor,
-                        exploreHasMore = exploreResult.value.hasMore,
-                        topicCursor = categoryResult.value.cursor,
-                        topicHasMore = categoryResult.value.hasMore,
-                    ),
-                )
-            }
-            exploreResult is ApiResult.Success -> {
-                val items = exploreResult.value.items.filterNot { it.repoId in hidden }
-                FirstPageResult.Success(
-                    FirstPage(
-                        items = items,
-                        cursor = null,
-                        hasMore = exploreResult.value.hasMore,
-                        exploreCursor = exploreResult.value.cursor,
-                        exploreHasMore = exploreResult.value.hasMore,
-                    ),
-                )
-            }
-            categoryResult is ApiResult.Success -> {
-                val items = categoryResult.value.items.filterNot { it.repoId in hidden }
-                FirstPageResult.Success(
-                    FirstPage(
-                        items = items,
-                        cursor = null,
-                        hasMore = categoryResult.value.hasMore,
-                        topicCursor = categoryResult.value.cursor,
-                        topicHasMore = categoryResult.value.hasMore,
-                    ),
-                )
-            }
-            else -> {
-                val failure = (exploreResult as? ApiResult.Failure) ?: (categoryResult as? ApiResult.Failure)
-                if (failure != null) {
-                    FirstPageResult.Failure(failure.message, failure is ApiResult.NetworkError)
+            is ApiResult.Failure -> {
+                val hasContent = _state.value.modules.isNotEmpty() || _state.value.collections.isNotEmpty() || _state.value.items.isNotEmpty()
+                if (hasContent) {
+                    _state.update {
+                        it.copy(
+                            loadingInitial = false,
+                            refreshing = false,
+                            fromCache = true,
+                            loadMoreFailed = false,
+                        )
+                    }
+                    _messages.tryEmit("网络不可用，已显示缓存内容")
                 } else {
-                    FirstPageResult.Failure("加载失败，请稍后重试", false)
+                    _state.update {
+                        it.copy(
+                            loadingInitial = false,
+                            refreshing = false,
+                            error = result.message,
+                            errorOffline = result is ApiResult.NetworkError,
+                        )
+                    }
                 }
             }
         }
-    }
-
-    private fun mergeInterleaved(first: List<CardDto>, second: List<CardDto>, hidden: Set<String>): List<CardDto> {
-        val seen = HashSet<String>()
-        val out = ArrayList<CardDto>(minOf(first.size + second.size, 24))
-        var i = 0
-        var j = 0
-        while (i < first.size || j < second.size) {
-            var added = false
-            while (i < first.size) {
-                val item = first[i++]
-                if (seen.add(item.repoId)) {
-                    if (item.repoId !in hidden) {
-                        out.add(item)
-                        added = true
-                    }
-                    break
-                }
-            }
-            while (j < second.size) {
-                val item = second[j++]
-                if (seen.add(item.repoId)) {
-                    if (item.repoId !in hidden) {
-                        out.add(item)
-                        added = true
-                    }
-                    break
-                }
-            }
-            if (!added && i >= first.size && j >= second.size) break
-        }
-        return out
     }
 
     fun loadMore() {
@@ -301,26 +299,52 @@ class FeedViewModel(
     private suspend fun doLoadMore() {
         val snapshot = _state.value
         val channel = snapshot.channel
-        val blended = currentBlended
-        val nextCursor = if (blended) {
-            exploreCursor ?: topicCursor
-        } else {
-            cursor
+        if (currentHome) {
+            val nextCursor = cursor
+            if (nextCursor == null) {
+                _state.update { it.copy(hasMore = false, loadMoreFailed = false, loadingMore = false) }
+                return
+            }
+            _state.update { it.copy(loadingMore = true, loadMoreFailed = false, loadMoreError = "") }
+            val hidden = repository.hiddenRepoIds()
+            when (val result = repository.fetchHomeFeed(cursor = nextCursor, limit = PAGE_SIZE)) {
+                is ApiResult.Success -> {
+                    val page = result.value
+                    val existingIds = HashSet<String>()
+                    _state.value.modules.forEach { module -> module.items.forEach { existingIds.add(it.repoId) } }
+                    _state.value.collections.forEach { collection -> collection.items.forEach { existingIds.add(it.repoId) } }
+                    _state.value.items.forEach { existingIds.add(it.repoId) }
+                    val appended = page.items.filterNot { it.repoId in hidden || it.repoId in existingIds }
+                    cursor = page.cursor
+                    _state.update {
+                        it.copy(
+                            items = it.items + appended,
+                            loadingMore = false,
+                            hasMore = page.hasMore && page.cursor != null,
+                            loadMoreFailed = false,
+                            loadMoreError = "",
+                        )
+                    }
+                }
+                is ApiResult.Failure -> {
+                    _state.update {
+                        it.copy(
+                            loadingMore = false,
+                            loadMoreFailed = true,
+                            loadMoreError = result.message,
+                        )
+                    }
+                }
+            }
+            return
         }
-        if (nextCursor == null) {
+        if (cursor == null) {
             _state.update { it.copy(hasMore = false, loadMoreFailed = false, loadingMore = false) }
             return
         }
         _state.update { it.copy(loadingMore = true, loadMoreFailed = false, loadMoreError = "") }
         val hidden = repository.hiddenRepoIds()
-        val result = if (blended && exploreCursor != null) {
-            repository.fetchFeed(FeedChannel.RECOMMEND, null, exploreCursor, PAGE_SIZE)
-        } else if (blended) {
-            repository.fetchFeed(FeedChannel.RECOMMEND, currentTopics.firstOrNull(), topicCursor, PAGE_SIZE)
-        } else {
-            repository.fetchFeed(channel, null, cursor, PAGE_SIZE)
-        }
-        when (result) {
+        when (val result = repository.fetchFeed(channel, null, cursor, PAGE_SIZE)) {
             is ApiResult.Success -> {
                 val page = result.value
                 val fresh = page.items.filterNot { it.repoId in hidden }
@@ -329,25 +353,12 @@ class FeedViewModel(
                 if (fresh.isNotEmpty()) {
                     repository.cacheFeedPage(currentSignature, fresh, replace = false)
                 }
-                if (blended && exploreCursor != null) {
-                    exploreCursor = page.cursor
-                    exploreHasMore = page.hasMore
-                } else if (blended) {
-                    topicCursor = page.cursor
-                    topicHasMore = page.hasMore
-                } else {
-                    cursor = page.cursor
-                }
-                val more = if (blended) {
-                    (exploreCursor != null && exploreHasMore) || (topicCursor != null && topicHasMore)
-                } else {
-                    page.hasMore
-                }
+                cursor = page.cursor
                 _state.update {
                     it.copy(
                         items = it.items + appended,
                         loadingMore = false,
-                        hasMore = more,
+                        hasMore = page.hasMore,
                         loadMoreFailed = false,
                         loadMoreError = "",
                     )
@@ -367,7 +378,13 @@ class FeedViewModel(
 
     fun hideCard(card: CardDto) {
         repository.hideRepo(card.repoId, "feed")
-        _state.update { state -> state.copy(items = state.items.filterNot { it.repoId == card.repoId }) }
+        _state.update { state ->
+            state.copy(
+                items = state.items.filterNot { it.repoId == card.repoId },
+                modules = state.modules.map { module -> module.copy(items = module.items.filterNot { it.repoId == card.repoId }) }.filter { it.items.isNotEmpty() },
+                collections = state.collections.map { collection -> collection.copy(items = collection.items.filterNot { it.repoId == card.repoId }) }.filter { it.items.isNotEmpty() },
+            )
+        }
     }
 
     fun reportVisible(entries: List<Pair<Int, CardDto>>) {
@@ -379,10 +396,14 @@ class FeedViewModel(
     }
 
     fun reportVisibleKeys(entries: List<Pair<Int, String>>) {
-        val items = _state.value.items
-        entries.forEach { (position, repoId) ->
-            val card = items.getOrNull(position) ?: return@forEach
-            if (card.repoId == repoId && reportedImpressions.add(card.repoId)) {
+        val cards = HashMap<String, CardDto>()
+        val state = _state.value
+        state.modules.forEach { module -> module.items.forEach { cards["card_${it.repoId}"] = it } }
+        state.collections.forEach { collection -> collection.items.forEach { cards["card_${it.repoId}"] = it } }
+        state.items.forEach { cards["card_${it.repoId}"] = it }
+        entries.forEach { (position, key) ->
+            val card = cards[key] ?: return@forEach
+            if (reportedImpressions.add(card.repoId)) {
                 repository.recordImpression(card.repoId, position, card.rankReason)
             }
         }
@@ -392,8 +413,7 @@ class FeedViewModel(
         viewModelScope.launch {
             val topics = settingsStore.settings().onboardingTopics
             val channel = _state.value.channel
-            val shouldBlend = channel == FeedChannel.RECOMMEND && topics.isNotEmpty()
-            if (topics != currentTopics || shouldBlend != currentBlended) {
+            if (topics != currentTopics || (channel == FeedChannel.RECOMMEND && !currentHome)) {
                 launchReload(isRefresh = false)
             }
         }
@@ -401,23 +421,8 @@ class FeedViewModel(
 
     fun cacheItemsSnapshot(): List<CardDto> = _state.value.items
 
-    private sealed interface FirstPageResult {
-        data class Success(val page: FirstPage) : FirstPageResult
-        data class Failure(val message: String, val offline: Boolean) : FirstPageResult
-    }
-
-    private data class FirstPage(
-        val items: List<CardDto>,
-        val cursor: String?,
-        val hasMore: Boolean,
-        val exploreCursor: String? = null,
-        val exploreHasMore: Boolean = false,
-        val topicCursor: String? = null,
-        val topicHasMore: Boolean = false,
-        val fromCache: Boolean = false,
-    )
-
     companion object {
         private const val PAGE_SIZE = 20
+        private const val HOME_PAGE_SIZE = 12
     }
 }

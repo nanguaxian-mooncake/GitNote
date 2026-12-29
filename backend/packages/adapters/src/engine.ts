@@ -8,7 +8,21 @@ import type { GitHubClient } from './github.ts';
 import { GitHubClient as RealGitHubClient, makeQuotaPersister } from './github.ts';
 import type { EngineConfig, EngineDeps, ImageProbeOk } from './pipeline.ts';
 import { DEFAULT_ENGINE_CONFIG, processTasks } from './pipeline.ts';
-import { enqueueDiscoveryTasks, getAiUsageDay, getDailyMetrics, getQuotaState, runCleanup, saveQuotaState, seedConfig } from './storage.ts';
+import {
+  enqueueDiscoveryTasks,
+  getAiUsageDay,
+  getDailyMetrics,
+  getGithubEtagCache,
+  getQuotaState,
+  putGithubEtagCache,
+  recordGithubApiUsage,
+  runCleanup,
+  saveQuotaState,
+  scheduleCandidateReevaluations,
+  schedulePendingEvaluations,
+  scheduleTrackedRefresh,
+  seedConfig,
+} from './storage.ts';
 import { dayKeyUtc, nowMs } from '../../domain/src/time.ts';
 
 export interface EngineEnvConfig extends AiEnvConfig {
@@ -53,6 +67,13 @@ export function buildEngineDeps(db: Db, env: EngineEnvConfig): EngineDeps {
         async (resource) => getQuotaState(db, resource),
         now,
       ),
+      onRequest: async (resource, status) => {
+        await recordGithubApiUsage(db, { resource, bucket: 'engine', status, now: now() });
+      },
+      etagStore: {
+        get: (key) => getGithubEtagCache(db, key, now()),
+        put: (key, etag, bodyJson, ttlMs) => putGithubEtagCache(db, key, etag, bodyJson, ttlMs, now()),
+      },
     });
   const providers =
     env.providers ??
@@ -82,22 +103,41 @@ export async function ensureEngineSeed(db: Db, now: number = nowMs()): Promise<{
   return seedConfig(db, now);
 }
 
-export async function runDiscoveryEnqueue(db: Db, now: number = nowMs()): Promise<{ created: number; sources: number }> {
-  const result = await enqueueDiscoveryTasks(db, now);
-  return { created: result.created, sources: result.sources };
+export async function runDiscoveryEnqueue(
+  db: Db,
+  now: number = nowMs(),
+  options: { maxSources?: number; maxTopics?: number } = {},
+): Promise<{ created: number; sources: number; topics: number }> {
+  const result = await enqueueDiscoveryTasks(db, now, undefined, options);
+  return { created: result.created, sources: result.sources, topics: result.topics };
 }
 
 export async function runEngineQueue(db: Db, deps: EngineDeps, limit: number): Promise<Awaited<ReturnType<typeof processTasks>>> {
   return processTasks(db, deps, { limit });
 }
 
+export async function runTrackedRefreshSchedule(db: Db, now: number = nowMs(), limit = 24): Promise<{ candidates: number; enqueued: number }> {
+  return scheduleTrackedRefresh(db, now, limit);
+}
+
+export async function runReevaluationSchedule(db: Db, now: number = nowMs(), limit = 10): Promise<{ candidates: number; enqueued: number }> {
+  return scheduleCandidateReevaluations(db, now, limit);
+}
+
+export async function runPendingEvaluationSchedule(db: Db, now: number = nowMs(), limit = 10): Promise<{ candidates: number; enqueued: number }> {
+  return schedulePendingEvaluations(db, now, limit);
+}
+
 export async function runDailyMaintenance(db: Db, deps: EngineDeps): Promise<Record<string, unknown>> {
   const now = (deps.now ?? nowMs)();
   const cleanup = await runCleanup(db, now);
+  const refresh = await scheduleTrackedRefresh(db, now, 24);
+  const reevaluate = await scheduleCandidateReevaluations(db, now, 10);
+  const pending = await schedulePendingEvaluations(db, now, 10);
   const day = dayKeyUtc(now);
   const metrics = await getDailyMetrics(db, day);
   const aiUsage = await getAiUsageDay(db, day);
-  const summary = { day_key: day, cleanup, metrics, ai_usage_today: aiUsage };
-  deps.log?.(`daily maintenance: ${JSON.stringify({ day_key: day, cleanup, ai_usage_today: aiUsage })}`);
+  const summary = { day_key: day, cleanup, refresh_schedule: refresh, reevaluation_schedule: reevaluate, pending_schedule: pending, metrics, ai_usage_today: aiUsage };
+  deps.log?.(`daily maintenance: ${JSON.stringify({ day_key: day, cleanup, refresh, reevaluate, ai_usage_today: aiUsage })}`);
   return summary;
 }

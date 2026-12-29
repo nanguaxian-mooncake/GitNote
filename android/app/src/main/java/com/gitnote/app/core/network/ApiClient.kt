@@ -24,6 +24,8 @@ import com.gitnote.app.core.model.DisplayNamePatch
 import com.gitnote.app.core.model.FeedChannel
 import com.gitnote.app.core.model.FeedPageData
 import com.gitnote.app.core.model.FollowResult
+import com.gitnote.app.core.model.HomeFeedData
+import com.gitnote.app.core.model.HomeFeedPage
 import com.gitnote.app.core.model.ImpressionsRequest
 import com.gitnote.app.core.model.ImpressionsResult
 import com.gitnote.app.core.model.InteractionEventDto
@@ -209,6 +211,43 @@ class ApiClient(
                 "limit" to limit.toString(),
             ),
         )
+    }
+
+    suspend fun homeFeed(
+        category: String? = null,
+        language: String? = null,
+        cursor: String? = null,
+        limit: Int = 12,
+    ): ApiResult<HomeFeedPage> {
+        return when (
+            val result = requestEnvelope(
+                HomeFeedData.serializer(),
+                "GET",
+                "/v1/feed/home",
+                query = mapOf(
+                    "category" to category,
+                    "language" to language,
+                    "cursor" to cursor,
+                    "limit" to limit.toString(),
+                ),
+            )
+        ) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                val data = result.value.data
+                ApiResult.Success(
+                    HomeFeedPage(
+                        modules = data.modules,
+                        collections = data.collections,
+                        items = data.items,
+                        cursor = data.cursor ?: result.value.meta.cursor,
+                        hasMore = data.hasMore || (result.value.meta.hasMore ?: false),
+                        personalization = data.personalization,
+                        generatedAt = data.generatedAt,
+                    ),
+                )
+            }
+        }
     }
 
     suspend fun discover(

@@ -4,14 +4,15 @@ import { sha256Hex } from '../../domain/src/id.ts';
 import { PROMPT_VERSION, SCHEMA_VERSION } from '../../domain/src/config.ts';
 import {
   applyBasicFilters,
+  assessCandidateMetadata,
+  assessRepoQuality,
   buildAiContentInput,
   buildContentFingerprint,
-  buildSearchQuery,
   buildTemplateContent,
   computeScores,
+  extractMarkdownHeadings,
   inferCategorySlug,
   parseReadmeSafe,
-  parseTrendingHtml,
   validateAiOutput,
 } from '../../engine-core/src/index.ts';
 import type { ScoreInputs } from '../../engine-core/src/index.ts';
@@ -30,39 +31,40 @@ import {
   failTask,
   findContentByFingerprint,
   getAiUsageDay,
-  getLatestQualityScore,
   getLatestSnapshotBefore,
   getQuotaState,
+  finishDiscoveryRun,
+  finishDiscoverySourceRun,
+  finishTopicScanRun,
   getRepositoryById,
   getRepositoryByFullName,
   getScoringConfig,
   getSource,
+  getLatestQualityScore,
   insertProjectContent,
   insertRepositorySnapshot,
   parseJson,
   reapExpiredTasks,
   recordAiUsage,
   recordQualityScore,
+  recordRepositoryDiscovery,
   repoInputFromGitHub,
   replaceRepoImages,
   replaceRepositoryReleases,
   runCleanup,
+  setCandidateEvaluation,
+  startDiscoveryRun,
   updateRepositoryReadme,
   upsertContentTask,
   upsertRepository,
   upsertRepositoryTopics,
 } from './storage.ts';
+import { candidateMetadataFromGitHub } from '../../engine-core/src/quality.ts';
+import { runDiscoveryHandler } from './discovery/registry.ts';
 import type { RepoInput, RepoRow, TaskRow } from './storage.ts';
 
-export class PipelineError extends Error {
-  retryable: boolean;
-  retryAfterMs: number | null;
-  constructor(message: string, options: { retryable?: boolean; retryAfterMs?: number | null } = {}) {
-    super(message);
-    this.retryable = options.retryable ?? true;
-    this.retryAfterMs = options.retryAfterMs ?? null;
-  }
-}
+import { PipelineError } from './errors.ts';
+export { PipelineError };
 
 export interface EngineConfig {
   aiDailyBudgetMicros: number;
@@ -145,84 +147,80 @@ async function assertGithubQuota(db: Db, resource: GitHubResource, now: number):
 async function handleDiscover(db: Db, task: TaskRow, deps: EngineDeps, now: number): Promise<Record<string, unknown>> {
   const payload = parseJson<Record<string, unknown>>(task.payload_json, {});
   const sourceId = typeof payload.source_id === 'string' ? payload.source_id : task.target_key ?? '';
-  const source = sourceId ? await getSource(db, sourceId) : null;
+  const isTopic = sourceId.startsWith('topic:');
+  const source = !isTopic && sourceId ? await getSource(db, sourceId) : null;
   const sourceType = String(payload.source_type ?? source?.source_type ?? '');
-  const params: Record<string, unknown> = { ...parseJson<Record<string, unknown>>(source?.params_json ?? '{}', {}), ...((payload.params as Record<string, unknown>) ?? {}) };
+  const baseParams: Record<string, unknown> = isTopic ? { topic: typeof payload.topic === 'string' ? payload.topic : sourceId.slice(6), max_pages: Number(payload.max_pages ?? 2) } : parseJson<Record<string, unknown>>(source?.params_json ?? '{}', {});
+  const params: Record<string, unknown> = { ...baseParams, ...((payload.params as Record<string, unknown>) ?? {}) };
   const categoryHint = source?.category_slug ?? (typeof payload.category_slug === 'string' ? payload.category_slug : null);
-
-  if (sourceType === 'TRENDING_PAGE') {
-    const since = typeof params.since === 'string' && ['daily', 'weekly', 'monthly'].includes(params.since) ? (params.since as 'daily' | 'weekly' | 'monthly') : 'daily';
-    const language = typeof params.language === 'string' && params.language ? params.language : null;
-    let html: string;
-    try {
-      html = await deps.github.fetchTrendingHtml(since, language);
-    } catch (error) {
-      throw mapGithubError(error);
-    }
-    const repos = parseTrendingHtml(html, since);
-    const maxItems = Math.max(1, Math.min(Number(params.max_items ?? 20), 30));
-    let enqueued = 0;
-    for (const repo of repos.slice(0, maxItems)) {
-      const targetKey = repo.full_name.toLowerCase();
-      const result = await enqueueTask(
-        db,
-        {
-          taskType: 'FETCH_REPO',
-          targetType: 'repo',
-          targetKey,
-          payload: { owner: repo.owner, name: repo.name, source: sourceId || 'trending', category_hint: categoryHint, trending: true, trending_since: since },
-          priority: 2,
-          idempotencyKey: `fetch:trending:${targetKey}:${dayKeyUtc(now)}`,
-        },
-        now,
-      );
-      if (result.enqueued) enqueued++;
-    }
-    return { source_type: sourceType, discovered: repos.length, enqueued };
-  }
-
-  if (!['SEARCH_TOPIC_NEW', 'SEARCH_TOPIC_TOP', 'SEARCH_LANGUAGE_ACTIVE', 'SEARCH_KEYWORD'].includes(sourceType)) {
-    throw new PipelineError(`不支持的发现源类型: ${sourceType}`, { retryable: false });
-  }
-  await assertGithubQuota(db, 'github_search', now);
-  const query = buildSearchQuery(sourceType, { ...params, category_slug: categoryHint }, now);
-  if (!query) throw new PipelineError('发现源缺少查询参数', { retryable: false });
   const page = Math.max(0, Number(payload.page ?? 0) || 0);
-  const perPage = Math.max(1, Math.min(Number(params.per_page ?? 20), 30));
-  let items: SearchResultItem[];
+  const runId = `run_${task.id}_${task.attempts}`;
+  const beforeCalls = (deps.github as unknown as { requestCount?: number }).requestCount ?? 0;
+  await startDiscoveryRun(db, { id: runId, sourceId, sourceType, page, now });
   try {
-    items = await deps.github.searchRepositories(query, { perPage, page, sort: sourceType === 'SEARCH_TOPIC_NEW' ? 'updated' : 'stars' });
-  } catch (error) {
-    throw mapGithubError(error);
-  }
-  let filtered = 0;
-  let enqueued = 0;
-  for (const item of items) {
-    const filter = applyBasicFilters(item);
-    if (!filter.pass || filter.isNonProject || filter.needsReview) {
-      filtered++;
-      continue;
-    }
-    const upserted = await upsertRepository(db, repoInputFromListItem(item, now), { source: sourceId || sourceType, now });
-    if (upserted.row.deleted_at) {
-      filtered++;
-      continue;
-    }
-    const result = await enqueueTask(
+    const result = await runDiscoveryHandler({
       db,
-      {
-        taskType: 'FETCH_REPO',
-        targetType: 'repo',
-        targetKey: upserted.id,
-        payload: { repo_id: upserted.id, owner: item.owner.login, name: item.name, source: sourceId || sourceType, category_hint: categoryHint },
-        priority: 3,
-        idempotencyKey: `fetch:gh:${item.id}:${dayKeyUtc(now)}`,
-      },
+      github: deps.github,
       now,
-    );
-    if (result.enqueued) enqueued++;
+      runId,
+      sourceId,
+      sourceType,
+      source,
+      payload,
+      params,
+      categoryHint,
+      page,
+    });
+    const afterCalls = (deps.github as unknown as { requestCount?: number }).requestCount ?? 0;
+    const apiCalls = result.apiCalls || Math.max(0, afterCalls - beforeCalls);
+    await finishDiscoveryRun(db, runId, {
+      status: 'succeeded',
+      discovered: result.discovered,
+      newRepos: result.newRepos,
+      duplicates: result.duplicates,
+      filtered: result.filtered,
+      enqueued: result.enqueued,
+      apiCalls,
+      detail: result.detail,
+      now,
+    });
+    if (isTopic) {
+      const topic = typeof params.topic === 'string' ? params.topic : sourceId.slice(6);
+      await finishTopicScanRun(db, topic, {
+        ok: true,
+        discovered: result.discovered,
+        newRepos: result.newRepos,
+        nextPage: result.nextPage ?? page,
+        now,
+      });
+    } else if (source && sourceId) {
+      await finishDiscoverySourceRun(db, sourceId, {
+        ok: true,
+        discovered: result.discovered,
+        newRepos: result.newRepos,
+        apiCalls,
+        now,
+      });
+    }
+    return { source_type: sourceType, ...result, api_calls: apiCalls };
+  } catch (error) {
+    const mapped = mapGithubError(error);
+    const limited = error instanceof GitHubError && error.rateLimited;
+    const message = mapped instanceof Error ? mapped.message : String(mapped);
+    await finishDiscoveryRun(db, runId, {
+      status: limited ? 'limited' : 'failed',
+      errorCode: limited ? 'rate_limited' : 'discovery_failed',
+      errorMessage: message,
+      now,
+    });
+    if (isTopic) {
+      const topic = typeof params.topic === 'string' ? params.topic : sourceId.slice(6);
+      await finishTopicScanRun(db, topic, { ok: false, discovered: 0, newRepos: 0, nextPage: page, errorMessage: message, now });
+    } else if (source && sourceId) {
+      await finishDiscoverySourceRun(db, sourceId, { ok: false, discovered: 0, newRepos: 0, errorMessage: message, now });
+    }
+    throw mapped;
   }
-  return { source_type: sourceType, query, discovered: items.length, filtered, enqueued };
 }
 
 function repoRowAsDetailLike(row: RepoRow): GitHubRepo {
@@ -279,12 +277,36 @@ async function handleFetchRepo(db: Db, task: TaskRow, deps: EngineDeps, now: num
     throw mapGithubError(error);
   }
   const source = typeof payload.source === 'string' ? payload.source : existing?.source ?? 'manual';
+  const sourceType = typeof payload.source_type === 'string' ? payload.source_type : source === 'manual' ? 'MANUAL' : source === 'github_search' ? 'MANUAL' : source.startsWith('similar:') ? 'SIMILAR_REPO' : source.startsWith('topic') ? 'SEARCH_TOPIC_TOP' : source === 'trending_daily' || source === 'trending_weekly' ? 'TRENDING_PAGE' : source === 'public_events' ? 'PUBLIC_EVENTS' : source;
   const basicFilter = applyBasicFilters(detail);
+  const metadataAssessment = assessCandidateMetadata(candidateMetadataFromGitHub(detail, now), now);
   const detailInput = repoInputFromGitHub(detail, now);
   const upserted = await upsertRepository(db, detailInput, { source, now });
   const repoId = upserted.id;
-  if (!basicFilter.pass || basicFilter.isNonProject || basicFilter.needsReview) {
-    return { repo_id: repoId, skipped: 'filtered', reasons: basicFilter.reasons };
+  if (existing && source !== 'manual') {
+    await recordRepositoryDiscovery(db, {
+      repoId,
+      sourceId: source,
+      sourceType,
+      runId: typeof payload.discovery_run_id === 'string' ? payload.discovery_run_id : null,
+      now,
+      isNew: upserted.isNew,
+    });
+  }
+  if (detail.archived || !basicFilter.pass || basicFilter.isNonProject || basicFilter.needsReview || !metadataAssessment.pass) {
+    const reasons = [...new Set([...basicFilter.reasons, ...metadataAssessment.reasons])];
+    const archived = Boolean(detail.archived);
+    await setCandidateEvaluation(db, repoId, {
+      status: archived ? 'archived' : 'not_recommended',
+      verdict: 'reject',
+      score: metadataAssessment.score,
+      version: 'rules-v1-meta',
+      assessment: { stage: 'metadata', reasons, flags: metadataAssessment.flags },
+      evaluatedAt: now,
+      nextEvalAt: archived ? null : now + 14 * 86_400_000,
+      now,
+    });
+    return { repo_id: repoId, skipped: 'filtered', reasons, eligibility: 'reject', eval_verdict: 'reject' };
   }
 
   const readmeDocs = await loadReadmeDocuments(deps.github, owner, name, detail.default_branch ?? 'main').catch((error) => {
@@ -314,18 +336,23 @@ async function handleFetchRepo(db: Db, task: TaskRow, deps: EngineDeps, now: num
     now,
   );
 
-  let releaseList;
+  let releaseList: Awaited<ReturnType<GitHubClient['getReleases']>>;
   try {
     releaseList = await deps.github.getReleases(owner, name);
   } catch (error) {
-    throw mapGithubError(error);
+    if (error instanceof GitHubError && !error.rateLimited && (error.status === 403 || error.status === 404)) releaseList = [];
+    else throw mapGithubError(error);
   }
   const releasesResult = await replaceRepositoryReleases(db, repoId, releaseList, now);
   let contributors;
   try {
     contributors = await deps.github.getContributors(owner, name);
   } catch (error) {
-    throw mapGithubError(error);
+    if (error instanceof GitHubError && !error.rateLimited && (error.status === 403 || error.status === 404 || error.status === 204)) {
+      contributors = { count: 0, top: [] };
+    } else {
+      throw mapGithubError(error);
+    }
   }
   await db
     .prepare('UPDATE repositories SET contributors_count = ?, top_contributors_json = ?, updated_at = ? WHERE id = ?')
@@ -364,14 +391,17 @@ async function handleFetchRepo(db: Db, task: TaskRow, deps: EngineDeps, now: num
   }
   const imageResult = await replaceRepoImages(db, repoId, validCandidates, { licenseSpdx: detail.license?.spdx_id ?? null }, now);
 
-  const repoRow = upserted.row;
   const sevenDaysAgo = now - 7 * 86_400_000;
   const snapshot7d = await getLatestSnapshotBefore(db, repoId, sevenDaysAgo);
   const topics = detailInput.topics ?? [];
   const categorySlug = inferCategorySlug({ categoryHint: typeof payload.category_hint === 'string' ? payload.category_hint : undefined, topics, language: detail.language });
   await upsertRepositoryTopics(db, repoId, [...topics, ...(detail.topics ?? [])], 'repo', categorySlug, now);
   const validImages = imageResult.generated ? 0 : validCandidates.length;
-  const trendingHits7d = payload.trending ? 1 : 0;
+  const trendingLinks = await db
+    .prepare("SELECT COUNT(*) AS n FROM repository_discovery_sources WHERE repo_id = ? AND source_type = 'TRENDING_PAGE' AND last_seen_at >= ?")
+    .bind(repoId, sevenDaysAgo)
+    .first<{ n: number }>();
+  const trendingHits7d = Math.max(payload.trending ? 1 : 0, Number(trendingLinks?.n ?? 0));
   const scoreInputs: ScoreInputs = {
     stars: detail.stargazers_count,
     forks: detail.forks_count,
@@ -402,6 +432,22 @@ async function handleFetchRepo(db: Db, task: TaskRow, deps: EngineDeps, now: num
   };
   const scoringConfig = await getScoringConfig(db);
   const score = computeScores(scoreInputs, scoringConfig);
+  const assessment = assessRepoQuality({
+    ...scoreInputs,
+    forks: detail.forks_count,
+    openIssues: detail.open_issues_count,
+    isTemplate: Boolean(detail.is_template),
+    isFork: Boolean(detail.fork),
+    language: detail.language,
+    topics,
+    descriptionPresent: Boolean(detail.description),
+    homepagePresent: Boolean(detail.homepage),
+    licensePresent: Boolean(detail.license?.spdx_id || detail.license?.name),
+    firstSeenAt: upserted.row.first_seen_at,
+    starDelta7d: snapshot7d ? Math.max(0, detail.stargazers_count - snapshot7d.stars) : null,
+  });
+  const eligibility = assessment.eligibility;
+  const lifecycle = detail.archived ? 'archived' : eligibility === 'emerging' ? 'emerging' : score.lifecycle;
   await recordQualityScore(
     db,
     {
@@ -410,13 +456,13 @@ async function handleFetchRepo(db: Db, task: TaskRow, deps: EngineDeps, now: num
       qualityScore: score.qualityScore,
       popularityScore: score.popularityScore,
       subScores: score.subScores,
-      eligibility: score.eligibility,
+      eligibility,
       inputs: scoreInputs as unknown as Record<string, unknown>,
-      breakdown: { ...score.breakdown, reasons: score.reasons },
+      breakdown: { ...score.breakdown, reasons: assessment.reasons, assessment: { score: assessment.score, verdict: assessment.verdict, dimensions: assessment.dimensions, flags: assessment.flags, hiddenGem: assessment.hiddenGem } },
     },
     now,
   );
-  await db.prepare('UPDATE repositories SET lifecycle = ?, updated_at = ? WHERE id = ?').bind(score.lifecycle, now, repoId).run();
+  await db.prepare('UPDATE repositories SET lifecycle = ?, updated_at = ? WHERE id = ?').bind(lifecycle, now, repoId).run();
   await insertRepositorySnapshot(
     db,
     repoId,
@@ -432,38 +478,278 @@ async function handleFetchRepo(db: Db, task: TaskRow, deps: EngineDeps, now: num
     now,
   );
 
+  const poolRow = await db.prepare('SELECT repo_id FROM feed_pool WHERE repo_id = ?').bind(repoId).first();
+  const candidateStatus = eligibility === 'reject' ? 'not_recommended' : poolRow ? 'recommended' : 'qualified';
+  await setCandidateEvaluation(db, repoId, {
+    status: candidateStatus,
+    verdict: assessment.verdict,
+    score: assessment.score,
+    version: assessment.version,
+    assessment: {
+      stage: 'detailed',
+      score: assessment.score,
+      dimensions: assessment.dimensions,
+      flags: assessment.flags,
+      hiddenGem: assessment.hiddenGem,
+      reasons: assessment.reasons,
+    },
+    evaluatedAt: now,
+    nextEvalAt: eligibility === 'reject' ? now + 14 * 86_400_000 : null,
+    now,
+  });
+
   let enqueuedAi = false;
-  if (score.eligibility !== 'reject') {
+  if (eligibility !== 'reject') {
     const aiTask = await enqueueTask(
       db,
       {
         taskType: 'AI_GENERATE',
         targetType: 'repo',
         targetKey: repoId,
-        payload: { repo_id: repoId },
-        priority: score.eligibility === 'publish' ? 4 : 3,
+        payload: { repo_id: repoId, candidate_status: candidateStatus },
+        priority: eligibility === 'publish' || assessment.verdict === 'recommend' ? 6 : 5,
         idempotencyKey: `ai:${repoId}:${readmeSha.slice(0, 16)}:${releasesResult.latestTag ?? ''}:${dayKeyUtc(now)}`,
       },
       now,
     );
     enqueuedAi = aiTask.enqueued;
   }
-  void repoRow;
+  let enqueuedSimilar = false;
+  const expandableSource = !['manual', 'github_search'].includes(source);
+  if (eligibility !== 'reject' && assessment.verdict === 'recommend' && expandableSource && payload.expand_similar !== false) {
+    const similarTask = await enqueueTask(
+      db,
+      {
+        taskType: 'EXPAND_SIMILAR',
+        targetType: 'repo',
+        targetKey: repoId,
+        payload: { repo_id: repoId },
+        priority: 1,
+        idempotencyKey: `similar:${repoId}:${dayKeyUtc(now)}`,
+      },
+      now,
+    );
+    enqueuedSimilar = similarTask.enqueued;
+  }
   return {
     repo_id: repoId,
     full_name: detail.full_name,
     quality_score: score.qualityScore,
     popularity_score: score.popularityScore,
-    lifecycle: score.lifecycle,
-    eligibility: score.eligibility,
-    reasons: score.reasons,
+    lifecycle,
+    eligibility,
+    eval_verdict: assessment.verdict,
+    eval_score: assessment.score,
+    candidate_status: candidateStatus,
+    reasons: assessment.reasons,
     readme_bytes: parsedReadme.bytes,
     images_count: imageResult.count,
     images_generated: imageResult.generated,
     releases_count: releasesResult.count,
     contributors_count: contributors.count,
     enqueued_ai: enqueuedAi,
+    enqueued_similar: enqueuedSimilar,
   };
+}
+
+async function handleRefreshTracked(db: Db, task: TaskRow, deps: EngineDeps, now: number): Promise<Record<string, unknown>> {
+  const payload = parseJson<Record<string, unknown>>(task.payload_json, {});
+  const repoId = typeof payload.repo_id === 'string' ? payload.repo_id : task.target_key ?? '';
+  const repo = repoId ? await getRepositoryById(db, repoId) : null;
+  if (!repo) throw new PipelineError('REFRESH_TRACKED 找不到仓库', { retryable: false });
+  if (repo.deleted_at) return { skipped: 'deleted', repo_id: repo.id };
+  await assertGithubQuota(db, 'github_core', now);
+  let detail: GitHubRepo;
+  try {
+    detail = await deps.github.getRepo(repo.owner_login, repo.name);
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 404) {
+      await setCandidateEvaluation(db, repo.id, {
+        status: 'archived',
+        verdict: 'reject',
+        version: 'rules-v2',
+        assessment: { stage: 'refresh', reason: 'github_404' },
+        evaluatedAt: now,
+        nextEvalAt: null,
+        now,
+      });
+      await db.batch([
+        db.prepare('DELETE FROM feed_pool WHERE repo_id = ?').bind(repo.id),
+        db.prepare('DELETE FROM search_fts WHERE repo_id = ?').bind(repo.id),
+      ]);
+      return { repo_id: repo.id, archived: true, reason: 'not_found' };
+    }
+    throw mapGithubError(error);
+  }
+  const upserted = await upsertRepository(db, repoInputFromGitHub(detail, now), { source: repo.source, now });
+  const sevenDaysAgo = now - 7 * 86_400_000;
+  const snapshot7d = await getLatestSnapshotBefore(db, repo.id, sevenDaysAgo);
+  await insertRepositorySnapshot(
+    db,
+    repo.id,
+    {
+      stars: detail.stargazers_count,
+      forks: detail.forks_count,
+      open_issues: detail.open_issues_count,
+      releases_count: repo.releases_count_12m,
+      contributors_count: repo.contributors_count,
+      pushed_at: msFromIso(detail.pushed_at),
+      latest_release_tag: repo.latest_release_tag,
+    },
+    now,
+  );
+  const latestScore = await getLatestQualityScore(db, repo.id);
+  const baseInputs = await scoreInputsFromRepo(db, { ...upserted.row, stars: detail.stargazers_count, forks: detail.forks_count, repo_pushed_at: msFromIso(detail.pushed_at), archived: detail.archived ? 1 : 0 }, now);
+  const scoringConfig = await getScoringConfig(db);
+  const nextInputs: ScoreInputs = {
+    ...baseInputs,
+    stars: detail.stargazers_count,
+    forks: detail.forks_count,
+    pushedAt: msFromIso(detail.pushed_at),
+    createdAt: msFromIso(detail.created_at),
+    archived: Boolean(detail.archived),
+    stars7dAgo: snapshot7d?.stars ?? baseInputs.stars7dAgo ?? null,
+    now,
+  };
+  const score = computeScores(nextInputs, scoringConfig);
+  const assessment = assessRepoQuality({
+    ...nextInputs,
+    forks: detail.forks_count,
+    openIssues: detail.open_issues_count,
+    isTemplate: Boolean(detail.is_template),
+    isFork: Boolean(detail.fork),
+    language: detail.language,
+    topics: parseJson<string[]>(detail.topics ? JSON.stringify(detail.topics) : repo.topics_json, []),
+    descriptionPresent: Boolean(detail.description),
+    homepagePresent: Boolean(detail.homepage),
+    licensePresent: Boolean(detail.license?.spdx_id || detail.license?.name),
+    firstSeenAt: repo.first_seen_at,
+    starDelta7d: snapshot7d ? Math.max(0, detail.stargazers_count - snapshot7d.stars) : null,
+  });
+  const eligibility = assessment.eligibility;
+  const lifecycle = detail.archived ? 'archived' : eligibility === 'emerging' ? 'emerging' : score.lifecycle;
+  await recordQualityScore(
+    db,
+    {
+      repoId: repo.id,
+      configVersion: score.configVersion,
+      qualityScore: score.qualityScore,
+      popularityScore: score.popularityScore,
+      subScores: score.subScores,
+      eligibility,
+      inputs: nextInputs as unknown as Record<string, unknown>,
+      breakdown: { ...score.breakdown, reasons: assessment.reasons, assessment: { score: assessment.score, verdict: assessment.verdict, dimensions: assessment.dimensions, flags: assessment.flags, hiddenGem: assessment.hiddenGem } },
+    },
+    now,
+  );
+  await db.prepare('UPDATE repositories SET lifecycle = ?, updated_at = ? WHERE id = ?').bind(lifecycle, now, repo.id).run();
+  if (detail.archived || assessment.eligibility === 'reject') {
+    await db.batch([
+      db.prepare('DELETE FROM feed_pool WHERE repo_id = ?').bind(repo.id),
+      db.prepare('DELETE FROM search_fts WHERE repo_id = ?').bind(repo.id),
+    ]);
+    await setCandidateEvaluation(db, repo.id, {
+      status: detail.archived ? 'archived' : 'not_recommended',
+      verdict: assessment.verdict,
+      score: assessment.score,
+      version: assessment.version,
+      assessment: { stage: 'refresh', score: assessment.score, dimensions: assessment.dimensions, flags: assessment.flags, reasons: assessment.reasons },
+      evaluatedAt: now,
+      nextEvalAt: detail.archived ? null : now + 14 * 86_400_000,
+      now,
+    });
+    return { repo_id: repo.id, archived: Boolean(detail.archived), eligibility, eval_verdict: assessment.verdict, removed_from_feed: true };
+  }
+  const delta7 = snapshot7d ? Math.max(0, detail.stargazers_count - snapshot7d.stars) : 0;
+  await db
+    .prepare('UPDATE feed_pool SET stars = ?, lifecycle = ?, growth_score = ?, star_delta_7d = ?, stars_7d_ago = COALESCE(?, stars_7d_ago), updated_at = ? WHERE repo_id = ?')
+    .bind(detail.stargazers_count, lifecycle, score.subScores.growth, delta7, snapshot7d?.stars ?? null, now, repo.id)
+    .run();
+  await setCandidateEvaluation(db, repo.id, {
+    status: (await db.prepare('SELECT repo_id FROM feed_pool WHERE repo_id = ?').bind(repo.id).first()) ? 'recommended' : 'qualified',
+    verdict: assessment.verdict,
+    score: assessment.score,
+    version: assessment.version,
+    assessment: { stage: 'refresh', score: assessment.score, dimensions: assessment.dimensions, flags: assessment.flags, reasons: assessment.reasons },
+    evaluatedAt: now,
+    nextEvalAt: null,
+    now,
+  });
+  const pushedChanged = Boolean(msFromIso(detail.pushed_at) && repo.repo_pushed_at && msFromIso(detail.pushed_at)! > repo.repo_pushed_at);
+  if (pushedChanged) {
+    await enqueueTask(
+      db,
+      {
+        taskType: 'FETCH_REPO',
+        targetType: 'repo',
+        targetKey: repo.id,
+        payload: { repo_id: repo.id, owner: repo.owner_login, name: repo.name, source: repo.source, refresh_content: true },
+        priority: 2,
+        idempotencyKey: `refresh-content:${repo.id}:${dayKeyUtc(now)}`,
+      },
+      now,
+    );
+  }
+  void latestScore;
+  return {
+    repo_id: repo.id,
+    full_name: detail.full_name,
+    stars: detail.stargazers_count,
+    star_delta_7d: delta7,
+    growth_score: score.subScores.growth,
+    lifecycle,
+    eligibility,
+    eval_verdict: assessment.verdict,
+    enqueued_content_refresh: pushedChanged,
+  };
+}
+
+async function handleExpandSimilar(db: Db, task: TaskRow, deps: EngineDeps, now: number): Promise<Record<string, unknown>> {
+  const payload = parseJson<Record<string, unknown>>(task.payload_json, {});
+  const repoId = typeof payload.repo_id === 'string' ? payload.repo_id : task.target_key ?? '';
+  if (!repoId) throw new PipelineError('EXPAND_SIMILAR 缺少 repo_id', { retryable: false });
+  const runId = `run_${task.id}_${task.attempts}`;
+  const sourceId = `similar:${repoId}`;
+  await startDiscoveryRun(db, { id: runId, sourceId, sourceType: 'SIMILAR_REPO', now });
+  const before = (deps.github as unknown as { requestCount?: number }).requestCount ?? 0;
+  try {
+    const result = await runDiscoveryHandler({
+      db,
+      github: deps.github,
+      now,
+      runId,
+      sourceId,
+      sourceType: 'SIMILAR_REPO',
+      source: null,
+      payload: { ...payload, repo_id: repoId },
+      params: {},
+      categoryHint: null,
+      page: 0,
+    });
+    const after = (deps.github as unknown as { requestCount?: number }).requestCount ?? 0;
+    const apiCalls = result.apiCalls || Math.max(0, after - before);
+    await finishDiscoveryRun(db, runId, {
+      status: result.skipped ? 'skipped' : 'succeeded',
+      discovered: result.discovered,
+      newRepos: result.newRepos,
+      duplicates: result.duplicates,
+      filtered: result.filtered,
+      enqueued: result.enqueued,
+      apiCalls,
+      detail: { ...(result.detail ?? {}), skipped: result.skipped ?? null },
+      now,
+    });
+    return { repo_id: repoId, ...result, api_calls: apiCalls };
+  } catch (error) {
+    const mapped = mapGithubError(error);
+    await finishDiscoveryRun(db, runId, {
+      status: error instanceof GitHubError && error.rateLimited ? 'limited' : 'failed',
+      errorCode: error instanceof GitHubError && error.rateLimited ? 'rate_limited' : 'similar_expansion_failed',
+      errorMessage: mapped instanceof Error ? mapped.message : String(mapped),
+      now,
+    });
+    throw mapped;
+  }
 }
 
 async function scoreInputsFromRepo(db: Db, repo: RepoRow, now: number): Promise<ScoreInputs> {
@@ -513,13 +799,31 @@ async function handleAiGenerate(db: Db, task: TaskRow, deps: EngineDeps, now: nu
   const templates = deps.templates ?? new TemplateProvider();
   const config = resolveConfig(deps);
 
-  const releasesRows = await db.prepare('SELECT tag, name, body_excerpt FROM repository_releases WHERE repo_id = ? ORDER BY published_at DESC LIMIT 3').bind(repo.id).all<{ tag: string; name: string | null; body_excerpt: string | null }>();
+  const releasesRows = await db
+    .prepare('SELECT tag, name, body_excerpt FROM repository_releases WHERE repo_id = ? ORDER BY (published_at IS NULL), published_at DESC, id DESC LIMIT 3')
+    .bind(repo.id)
+    .all<{ tag: string; name: string | null; body_excerpt: string | null }>();
   const imagesRows = await db.prepare("SELECT kind, alt_text, source_page FROM project_images WHERE repo_id = ? AND status = 'valid' ORDER BY priority ASC LIMIT 8").bind(repo.id).all<{ kind: string; alt_text: string | null; source_page: string }>();
   const categoryRow = await db
     .prepare("SELECT t.slug FROM repository_topics rt JOIN topics t ON t.id = rt.topic_id WHERE rt.repo_id = ? AND t.kind = 'category' ORDER BY rt.confidence DESC LIMIT 1")
     .bind(repo.id)
     .first<{ slug: string }>();
   const topics = parseJson<string[]>(repo.topics_json, []);
+  const readmeForAi = (repo.readme_markdown && repo.readme_markdown.trim()) || repo.readme_excerpt || '';
+  let filesSummary: string[] = [];
+  try {
+    const entries = await deps.github.listRootContents(repo.owner_login, repo.name, repo.default_branch || 'main');
+    filesSummary = entries
+      .map((entry) => {
+        const path = (entry.path ?? entry.name ?? '').trim();
+        if (!path) return '';
+        return entry.type === 'dir' ? `${path}/` : path;
+      })
+      .filter(Boolean)
+      .slice(0, 40);
+  } catch {
+    filesSummary = [];
+  }
   const aiInput = buildAiContentInput({
     repo: {
       full_name: repo.full_name,
@@ -535,9 +839,10 @@ async function handleAiGenerate(db: Db, task: TaskRow, deps: EngineDeps, now: nu
       archived: Boolean(repo.archived),
       default_branch: repo.default_branch,
     },
-    readmeExcerpt: repo.readme_excerpt ?? '',
+    readmeExcerpt: readmeForAi,
+    readmeHeadings: extractMarkdownHeadings(readmeForAi),
     releases: releasesRows.results.map((row) => ({ tag: row.tag, name: row.name, body: row.body_excerpt })),
-    filesSummary: [],
+    filesSummary,
     imageNotes: imagesRows.results.map((row) => `${row.kind} (${row.source_page})${row.alt_text ? `: ${row.alt_text}` : ''}`),
     categoryHint: categoryRow?.slug,
   });
@@ -559,8 +864,9 @@ async function handleAiGenerate(db: Db, task: TaskRow, deps: EngineDeps, now: nu
     meta: { fingerprint: string; modelId: string; tokensIn: number; tokensOut: number; costMicros: number; note?: string },
   ) => {
     const baseInputs = await scoreInputsFromRepo(db, repo, now);
+    const { aiValueScore: _aiValue, aiPresentationScore: _aiPresentation, ...deterministicInputs } = baseInputs;
     const scoringConfig = await getScoringConfig(db);
-    const rescored = computeScores({ ...baseInputs, aiValueScore: normalized.value_score, aiPresentationScore: normalized.presentation_score, now }, scoringConfig);
+    const rescored = computeScores({ ...deterministicInputs, now }, scoringConfig);
     await recordQualityScore(
       db,
       {
@@ -570,7 +876,7 @@ async function handleAiGenerate(db: Db, task: TaskRow, deps: EngineDeps, now: nu
         popularityScore: rescored.popularityScore,
         subScores: rescored.subScores,
         eligibility: rescored.eligibility,
-        inputs: { ...baseInputs, aiValueScore: normalized.value_score, aiPresentationScore: normalized.presentation_score, now } as unknown as Record<string, unknown>,
+        inputs: { ...deterministicInputs, now } as unknown as Record<string, unknown>,
         breakdown: { ...rescored.breakdown, reasons: rescored.reasons },
       },
       now,
@@ -715,8 +1021,13 @@ export async function runOneTask(db: Db, task: TaskRow, deps: EngineDeps): Promi
         result = await handleDiscover(db, task, deps, now);
         break;
       case 'FETCH_REPO':
-      case 'REFRESH_TRACKED':
         result = await handleFetchRepo(db, task, deps, now);
+        break;
+      case 'REFRESH_TRACKED':
+        result = await handleRefreshTracked(db, task, deps, now);
+        break;
+      case 'EXPAND_SIMILAR':
+        result = await handleExpandSimilar(db, task, deps, now);
         break;
       case 'AI_GENERATE':
         result = await handleAiGenerate(db, task, deps, now);

@@ -1,6 +1,7 @@
 package com.gitnote.app.feature.detail
 
 import android.os.SystemClock
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,8 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,13 +23,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.gitnote.app.core.common.ExternalLinks
@@ -64,14 +65,14 @@ import com.gitnote.app.core.designsystem.OfflineCacheBadge
 import com.gitnote.app.core.designsystem.SkeletonBox
 import com.gitnote.app.core.designsystem.TagPill
 import com.gitnote.app.core.designsystem.appViewModel
-import com.gitnote.app.core.markdown.MarkdownParser
-import com.gitnote.app.core.markdown.MarkdownRenderer
+import com.gitnote.app.core.markdown.MarkdownLinkText
+import com.gitnote.app.core.markdown.buildReleaseNotesAnnotatedString
+import com.gitnote.app.core.markdown.releaseNotesIsLong
 import com.gitnote.app.core.model.CardDto
+import com.gitnote.app.core.model.ContentFeatureDto
 import com.gitnote.app.core.model.ImageDto
-import com.gitnote.app.core.model.ReadmeDto
 import com.gitnote.app.core.model.ReleaseDto
 import com.gitnote.app.core.model.RepoDetailDto
-import com.gitnote.app.core.model.ScoresDto
 import com.gitnote.app.core.network.ApiResult
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
@@ -93,7 +94,6 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListDisclosure
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
@@ -111,8 +111,9 @@ fun DetailScreen(
     name: String,
     titleForRoute: (String) -> String,
     onOpenRepo: (repoId: String, owner: String, name: String) -> Unit,
+    onOpenReadme: (owner: String, name: String) -> Unit,
+    listState: LazyListState = rememberLazyListState(),
 ) {
-    val container = LocalAppContainer.current
     val vm = appViewModel<DetailViewModel>(key = "detail_${owner}_${name}") {
         DetailViewModel(repoId, owner, name, it.repository)
     }
@@ -124,7 +125,6 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
     var showBookmarkSheet by remember { mutableStateOf(false) }
     var bookmarkSheetToken by remember { mutableIntStateOf(0) }
-    var readmeExpanded by rememberSaveable { mutableStateOf(true) }
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LaunchedEffect(Unit) {
@@ -145,10 +145,6 @@ fun DetailScreen(
 
     val detail = state.detail
     val barTitle = detail?.content?.titleZh ?: state.cachedCard?.titleZh ?: "$owner/$name"
-
-    LaunchedEffect(detail?.repoId) {
-        if (detail != null) vm.loadReadme("zh")
-    }
 
     fun openExternal(url: String?, isGithub: Boolean) {
         val resolved = ExternalLinks.normalizeUrl(url)
@@ -223,6 +219,7 @@ fun DetailScreen(
             MochiLazyCompactTitleScaffold(
                 title = barTitle,
                 modifier = Modifier.fillMaxSize(),
+                listState = listState,
                 navigationIcon = { MochiBackButton(history = titleForRoute) },
             ) {
                 when {
@@ -260,14 +257,7 @@ fun DetailScreen(
                         item(key = "detail_sections") {
                             DetailSections(
                                 detail = detail,
-                                readmeState = state,
-                                readmeExpanded = readmeExpanded,
-                                onReadmeExpandedChange = { expanded ->
-                                    readmeExpanded = expanded
-                                    if (expanded) vm.loadReadme()
-                                },
-                                onReadmeLanguageSelect = { lang -> vm.selectReadmeLanguage(lang) },
-                                onReadmeRetry = { vm.retryReadme() },
+                                onOpenReadme = onOpenReadme,
                                 onOpenExternal = { url, isGithub -> openExternal(url, isGithub) },
                             )
                         }
@@ -641,87 +631,165 @@ private fun StatPair(iconName: String, value: String, label: String, modifier: M
 @Composable
 private fun DetailSections(
     detail: RepoDetailDto,
-    readmeState: DetailUiState,
-    readmeExpanded: Boolean,
-    onReadmeExpandedChange: (Boolean) -> Unit,
-    onReadmeLanguageSelect: (String) -> Unit,
-    onReadmeRetry: () -> Unit,
+    onOpenReadme: (String, String) -> Unit,
     onOpenExternal: (String?, Boolean) -> Unit,
 ) {
     val content = detail.content
-    val summaryNorm = normalizeText(content.summaryZh)
-    val reasonNorm = normalizeText(content.reasonZh)
-    val introTexts = listOfNotBlank(content.summaryZh, content.reasonZh)
-    val valueEvidence = dedupeLines(content.valueEvidence, introTexts)
-    val highlights = dedupeLines(content.highlights, introTexts + valueEvidence)
-    val useCases = dedupeLines(content.useCases, introTexts + highlights)
-    val features = dedupeFeatures(content.features, introTexts + highlights + useCases)
+    val legacyTemplate = content.modelId?.contains("template", ignoreCase = true) == true && content.promptVersion != "v2"
+    val summary = content.summaryZh.trim()
+    val reason = if (legacyTemplate) "" else content.reasonZh.trim()
+    val introTexts = listOfNotNull(summary.takeIf { it.isNotBlank() }, reason.takeIf { it.isNotBlank() })
+    val evidence = if (legacyTemplate) emptyList() else dedupeLines(content.valueEvidence, introTexts)
+    val useCases = if (legacyTemplate) emptyList() else dedupeLines(content.useCases, introTexts + evidence)
+    val highlights = if (legacyTemplate) emptyList() else dedupeHighlights(content.highlights, introTexts + evidence + useCases)
+    val features = if (legacyTemplate) emptyList() else dedupeFeatures(content.features, introTexts + evidence + useCases + highlights.map { "${it.name} ${it.detail}" })
     val usedTagKeys = mutableSetOf(
         normalizeTag(content.category),
         normalizeTag(content.categorySlug),
         normalizeTag(detail.stats.language.orEmpty()),
     )
-    val audience = cleanTags(content.audience, usedTagKeys)
+    val audience = if (legacyTemplate) emptyList() else cleanTags(content.audience, usedTagKeys)
     val techStack = cleanTags(content.techStack, usedTagKeys)
     val topics = cleanTags(content.topics, usedTagKeys)
+    val hasIntro = summary.isNotBlank() || reason.isNotBlank() || evidence.isNotEmpty()
+    val hasFeatureGroup = highlights.isNotEmpty() || features.isNotEmpty()
+    val hasTech = techStack.isNotEmpty() || topics.isNotEmpty() || audience.isNotEmpty() || !detail.stats.pushedAt.isNullOrBlank()
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (content.summaryZh.isNotBlank()) {
-            InfoCard(title = "项目简介", iconName = "book-open") {
-                Text(
-                    text = content.summaryZh,
-                    style = MochiTheme.textStyles.body,
-                    color = MochiTheme.colorScheme.onSurface,
-                )
-            }
-        }
-
-        if (content.reasonZh.isNotBlank() || valueEvidence.isNotEmpty()) {
-            InfoCard(title = "为什么值得看", iconName = "sparkles") {
-                if (content.reasonZh.isNotBlank()) {
-                    Text(
-                        text = content.reasonZh,
-                        style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
-                        color = MochiTheme.colorScheme.onSurface,
-                    )
+        if (hasIntro) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GroupHeader("项目介绍")
+                if (summary.isNotBlank()) {
+                    InfoCard(title = "项目简介", iconName = "book-open") {
+                        Text(
+                            text = summary,
+                            style = MochiTheme.textStyles.body.copy(lineHeight = 24.sp),
+                            color = MochiTheme.colorScheme.onSurface,
+                        )
+                        if (useCases.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = "适用场景",
+                                style = MochiTheme.textStyles.labelSmall,
+                                color = MochiTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                useCases.forEach { case -> TagPill(text = case) }
+                            }
+                        }
+                    }
                 }
-                if (valueEvidence.isNotEmpty()) {
-                    if (content.reasonZh.isNotBlank()) Spacer(Modifier.height(8.dp))
-                    valueEvidence.forEach { evidence ->
-                        BulletLine(text = evidence, iconName = "check")
+                if (reason.isNotBlank() || evidence.isNotEmpty()) {
+                    InfoCard(title = "为什么值得看", iconName = "sparkles") {
+                        if (reason.isNotBlank()) {
+                            Text(
+                                text = reason,
+                                style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium, lineHeight = 24.sp),
+                                color = MochiTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (evidence.isNotEmpty()) {
+                            if (reason.isNotBlank()) Spacer(Modifier.height(8.dp))
+                            evidence.forEach { item -> BulletLine(text = item, iconName = "check") }
+                        }
                     }
                 }
             }
         }
 
-        if (highlights.isNotEmpty()) {
-            InfoCard(title = "核心亮点", iconName = "sparkles") {
-                highlights.forEach { highlight ->
-                    BulletLine(text = highlight, iconName = "check")
+        if (hasFeatureGroup) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GroupHeader("项目特色")
+                if (highlights.isNotEmpty()) {
+                    InfoCard(title = "核心亮点", iconName = "star") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            highlights.forEach { highlight ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(MochiRoundedRectangle(9.dp))
+                                            .background(MochiTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MochiLucideIcon("star", size = 13.dp, tint = MochiTheme.colorScheme.onPrimaryContainer)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = highlight.name,
+                                            style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MochiTheme.colorScheme.onSurface,
+                                        )
+                                        if (highlight.detail.isNotBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = highlight.detail,
+                                                style = MochiTheme.textStyles.footnote.copy(lineHeight = 20.sp),
+                                                color = MochiTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-        }
-
-        if (features.isNotEmpty()) {
-            InfoCard(title = "主要功能", iconName = "layers") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    features.forEach { feature ->
+                if (features.isNotEmpty()) {
+                    InfoCard(title = "主要功能", iconName = "layers") {
                         Column {
-                            Text(
-                                text = feature.name,
-                                style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
-                                color = MochiTheme.colorScheme.onSurface,
-                            )
-                            if (feature.detail.isNotBlank()) {
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = feature.detail,
-                                    style = MochiTheme.textStyles.footnote,
-                                    color = MochiTheme.colorScheme.onSurfaceVariant,
-                                )
+                            features.forEachIndexed { index, feature ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 1.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(MochiTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        MochiLucideIcon("check", size = 12.dp, tint = MochiTheme.colorScheme.primary)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = feature.name,
+                                            style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MochiTheme.colorScheme.onSurface,
+                                        )
+                                        if (feature.detail.isNotBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = feature.detail,
+                                                style = MochiTheme.textStyles.footnote.copy(lineHeight = 20.sp),
+                                                color = MochiTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (index != features.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 30.dp)
+                                            .height(1.dp)
+                                            .background(MochiTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    )
+                                }
                             }
                         }
                     }
@@ -729,33 +797,45 @@ private fun DetailSections(
             }
         }
 
-        if (useCases.isNotEmpty()) {
-            InfoCard(title = "适用场景", iconName = "compass") {
-                useCases.forEach { useCase ->
-                    BulletLine(text = useCase, iconName = "arrow-up-right")
+        if (hasTech) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GroupHeader("技术信息")
+                InfoCard(title = "技术栈与标签", iconName = "code") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (techStack.isNotEmpty()) TagFlowRow(labels = techStack, prefix = "技术栈")
+                        if (topics.isNotEmpty()) TagFlowRow(labels = topics, prefix = "主题标签")
+                        if (audience.isNotEmpty()) TagFlowRow(labels = audience, prefix = "适合人群")
+                        val pushedAt = detail.stats.pushedAt
+                        if (!pushedAt.isNullOrBlank()) {
+                            val date = TextFormat.formatDate(pushedAt)
+                            if (date.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    MochiLucideIcon("clock", size = 13.dp, tint = MochiTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = "最近更新于 $date",
+                                        style = MochiTheme.textStyles.labelSmall,
+                                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        if (audience.isNotEmpty() || techStack.isNotEmpty() || topics.isNotEmpty()) {
-            InfoCard(title = "适合人群与技术栈", iconName = "tag") {
-                if (audience.isNotEmpty()) {
-                    TagFlowRow(labels = audience, prefix = "适合")
-                    if (techStack.isNotEmpty() || topics.isNotEmpty()) Spacer(Modifier.height(10.dp))
-                }
-                if (techStack.isNotEmpty()) {
-                    TagFlowRow(labels = techStack, prefix = "技术")
-                    if (topics.isNotEmpty()) Spacer(Modifier.height(10.dp))
-                }
-                if (topics.isNotEmpty()) {
-                    TagFlowRow(labels = topics, prefix = "标签")
-                }
-            }
-        }
+        ReleasesSection(
+            detail = detail,
+            onOpenExternal = onOpenExternal,
+        )
 
-        detail.scores?.let { scores ->
-            ScoresCard(scores)
-        }
+        ReadmeEntry(
+            detail = detail,
+            onOpenReadme = onOpenReadme,
+        )
 
         MochiListSection(
             header = "链接与协议",
@@ -786,28 +866,12 @@ private fun DetailSections(
             )
         }
 
-        ReadmeSection(
-            detail = detail,
-            state = readmeState,
-            expanded = readmeExpanded,
-            onExpandedChange = onReadmeExpandedChange,
-            onLanguageSelect = onReadmeLanguageSelect,
-            onRetry = onReadmeRetry,
-            onOpenExternal = onOpenExternal,
-        )
-
-        ReleasesSection(
-            releases = detail.releases,
-            fullName = detail.fullName,
-            onOpenExternal = onOpenExternal,
-        )
-
         if (content.modelId != null || content.generatedAt != null) {
+            val isTemplate = content.modelId?.contains("template", ignoreCase = true) == true
             Text(
                 text = buildString {
-                    append("项目简介由 AI 辅助整理")
+                    append(if (isTemplate) "项目介绍由仓库元数据整理" else "项目介绍由 AI 辅助整理")
                     content.generatedAt?.let { append(" · ${it.take(10)}") }
-                    content.confidence.takeIf { it > 0f }?.let { append(" · 置信度 ${"%.0f".format(it * 100)}%") }
                 },
                 style = MochiTheme.textStyles.labelSmall,
                 color = MochiTheme.colorScheme.onSurfaceVariant,
@@ -817,436 +881,29 @@ private fun DetailSections(
     }
 }
 
-private fun normalizeText(text: String): String = text.trim().lowercase().replace(Regex("\\s+"), " ")
-
-private fun listOfNotBlank(vararg items: String): List<String> = items.map { it.trim() }.filter { it.isNotEmpty() }
-
-private fun dedupeLines(items: List<String>, alreadyPresent: List<String>): List<String> {
-    val existing = alreadyPresent.map { normalizeText(it) }.filter { it.isNotEmpty() }.toMutableList()
-    val result = ArrayList<String>()
-    for (raw in items) {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) continue
-        val normalized = normalizeText(trimmed)
-        if (normalized.isEmpty()) continue
-        val duplicate = existing.any { known ->
-            known == normalized || (normalized.length >= 8 && known.contains(normalized))
-        }
-        if (duplicate) continue
-        existing.add(normalized)
-        result.add(trimmed)
-    }
-    return result
-}
-
-private fun dedupeFeatures(
-    items: List<com.gitnote.app.core.model.ContentFeatureDto>,
-    alreadyPresent: List<String>,
-): List<com.gitnote.app.core.model.ContentFeatureDto> {
-    val existing = alreadyPresent.map { normalizeText(it) }.filter { it.isNotEmpty() }.toMutableList()
-    val result = ArrayList<com.gitnote.app.core.model.ContentFeatureDto>()
-    for (feature in items) {
-        val name = feature.name.trim()
-        val detail = feature.detail.trim()
-        if (name.isEmpty() && detail.isEmpty()) continue
-        val key = normalizeText("$name $detail")
-        if (key.isEmpty() || existing.any { it == key }) continue
-        existing.add(key)
-        result.add(feature.copy(name = name, detail = detail))
-    }
-    return result
-}
-
-private fun normalizeTag(label: String): String = label.trim().lowercase().replace(Regex("[\\s_]+"), "-")
-
-private fun cleanTags(labels: List<String>, usedKeys: MutableSet<String>): List<String> {
-    val result = ArrayList<String>()
-    for (raw in labels) {
-        val label = raw.trim().trimStart('#')
-        if (label.isEmpty()) continue
-        val key = normalizeTag(label)
-        if (key.isEmpty()) continue
-        if (usedKeys.add(key)) result.add(label)
-    }
-    return result
-}
-
 @Composable
-private fun ReadmeSection(
-    detail: RepoDetailDto,
-    state: DetailUiState,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    onLanguageSelect: (String) -> Unit,
-    onRetry: () -> Unit,
-    onOpenExternal: (String?, Boolean) -> Unit,
-) {
-    val readme = state.readme
-    val display = readme?.display
-    val sourceLabel = readmeSourceBadge(readme, state.readmeRequestedLang)
-    val subtitle = buildString {
-        append(readme?.path ?: detail.readme?.path ?: "README.md")
-        if (sourceLabel.isNotBlank()) append(" · ").append(sourceLabel)
-    }
-    MochiListSection(
-        header = "README 文档",
-        footer = "README 是项目仓库中的不可信内容：HTML 标签会被过滤、脚本不会执行。AI 翻译只转换自然语言，代码块、命令、链接地址与图片地址保持原样。",
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        MochiListDisclosure(
-            title = if (expanded) "收起 README 文档" else "展开 README 文档",
-            subtitle = subtitle,
-            expanded = expanded,
-            onExpandedChange = onExpandedChange,
-            leading = { MochiLucideIcon("book-open", size = 18.dp) },
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                if (readme != null) {
-                    ReadmeLanguageBar(
-                        readme = readme,
-                        requestedLang = state.readmeRequestedLang,
-                        loading = state.readmeLoading,
-                        onLanguageSelect = onLanguageSelect,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    ReadmeTranslationNotice(
-                        readme = readme,
-                        loading = state.readmeLoading,
-                        error = state.readmeError,
-                        onRetry = onRetry,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    val markdown = readmeMarkdownForDisplay(readme)
-                    if (markdown.isBlank()) {
-                        Text(
-                            text = "该项目暂时没有可展示的 README 内容。",
-                            style = MochiTheme.textStyles.footnote,
-                            color = MochiTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        ReadmeMarkdownContent(
-                            detail = detail,
-                            state = state,
-                            markdown = markdown,
-                            onOpenExternal = onOpenExternal,
-                        )
-                    }
-                } else {
-                    when {
-                        state.readmeLoading -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SkeletonBox(modifier = Modifier.fillMaxWidth(0.55f).height(16.dp))
-                            SkeletonBox(modifier = Modifier.fillMaxWidth().height(14.dp))
-                            SkeletonBox(modifier = Modifier.fillMaxWidth().height(14.dp))
-                            SkeletonBox(modifier = Modifier.fillMaxWidth(0.8f).height(14.dp))
-                            Text(
-                                text = "正在读取 README 并检测语言…",
-                                style = MochiTheme.textStyles.footnote,
-                                color = MochiTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        state.readmeError.isNotBlank() -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "README 加载失败：${state.readmeError}",
-                                style = MochiTheme.textStyles.footnote,
-                                color = MochiTheme.colorScheme.error,
-                            )
-                            ReadmeActionPill(text = "重试", onClick = onRetry)
-                        }
-                        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "展开后将加载完整 README，支持 Markdown 渲染与中文翻译。",
-                                style = MochiTheme.textStyles.footnote,
-                                color = MochiTheme.colorScheme.onSurfaceVariant,
-                            )
-                            ReadmeActionPill(text = "加载 README", onClick = { onLanguageSelect(state.readmeRequestedLang) })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReadmeLanguageBar(
-    readme: ReadmeDto,
-    requestedLang: String,
-    loading: Boolean,
-    onLanguageSelect: (String) -> Unit,
-) {
+private fun GroupHeader(title: String, trailing: (@Composable () -> Unit)? = null) {
     val colors = MochiTheme.colorScheme
-    val sourceLanguage = readme.sourceLanguage.lowercase()
-    val hasNativeZh = readme.nativeChinese != null || readme.languages.any { it.source == "native_zh" }
-    val hasSeparateOriginal = sourceLanguage.isNotEmpty() && sourceLanguage != "zh"
-    if (!hasNativeZh && !hasSeparateOriginal) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TagPill(
-                text = if (readme.display?.source == "native_zh") "中文 · 原生" else "中文",
-                background = colors.primaryContainer,
-                contentColor = colors.onPrimaryContainer,
-            )
-            if (readme.display?.partial == true) {
-                TagPill(text = "部分翻译", background = colors.tertiary.copy(alpha = 0.18f), contentColor = colors.onSurface)
-            }
-        }
-        return
-    }
-    if (!hasSeparateOriginal) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TagPill(text = "中文 · 原生", background = colors.primaryContainer, contentColor = colors.onPrimaryContainer)
-        }
-        return
-    }
-    val zhLabel = when {
-        readme.display?.source == "native_zh" -> "中文 · 原生"
-        readme.display?.source == "ai_translation" && requestedLang == "zh" -> if (readme.display.partial) "中文 · AI 翻译（部分）" else "中文 · AI 翻译"
-        readme.display?.source == "original_fallback" && requestedLang == "zh" -> "中文 · 翻译未完成"
-        hasNativeZh -> "中文 · 原生"
-        else -> "中文 · AI 翻译"
-    }
-    val originalLabel = if (sourceLanguage == "en") "English 原文" else "原文"
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        ReadmeLanguageTab(
-            label = zhLabel,
-            selected = requestedLang == "zh",
-            enabled = !loading,
-            onClick = { onLanguageSelect("zh") },
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(15.dp)
+                .clip(CircleShape)
+                .background(colors.primary),
         )
-        ReadmeLanguageTab(
-            label = originalLabel,
-            selected = requestedLang != "zh",
-            enabled = !loading,
-            onClick = { onLanguageSelect("original") },
+        Text(
+            text = title,
+            style = MochiTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = colors.onSurface,
         )
+        Spacer(Modifier.weight(1f))
+        trailing?.invoke()
     }
-}
-
-@Composable
-private fun ReadmeLanguageTab(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MochiTheme.colorScheme
-    Text(
-        text = label,
-        style = MochiTheme.textStyles.labelSmall.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
-        color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-        modifier = Modifier
-            .clip(MochiCapsule)
-            .background(if (selected) colors.primaryContainer else colors.surfaceContainerHigh)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        maxLines = 1,
-    )
-}
-
-@Composable
-private fun ReadmeTranslationNotice(
-    readme: ReadmeDto,
-    loading: Boolean,
-    error: String,
-    onRetry: () -> Unit,
-) {
-    val colors = MochiTheme.colorScheme
-    val display = readme.display
-    val translation = readme.translation
-    val failed = display?.source == "original_fallback" || display?.source == "fallback_excerpt"
-    if (!loading && error.isBlank() && !failed && display?.partial != true && translation?.status != "limited") return
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (loading) {
-            Text(
-                text = "正在加载 README / 翻译内容…",
-                style = MochiTheme.textStyles.labelSmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-        if (error.isNotBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "刷新失败：$error",
-                    style = MochiTheme.textStyles.labelSmall,
-                    color = colors.error,
-                    modifier = Modifier.weight(1f),
-                )
-                ReadmeActionPill(text = "重试", onClick = onRetry)
-            }
-        }
-        if (failed && !loading) {
-            val message = when (translation?.errorCode) {
-                "daily_limit" -> "今日 AI 翻译额度已用完，当前显示原文，可明天再试或手动重试。"
-                "ai_quota" -> "AI 翻译服务的今日免费额度已用完，当前显示原文；额度重置后可再次翻译。"
-                "translation_disabled" -> "服务端未开启 README 翻译，当前显示原文。"
-                "ai_rate_limit" -> "AI 翻译服务暂时限流，当前显示原文。"
-                "ai_timeout" -> "AI 翻译超时，当前显示原文。"
-                "readme_raw_unavailable" -> "暂时无法获取原始 Markdown，当前仅展示服务端摘要。"
-                "ai_balance", "ai_auth" -> "AI 翻译服务暂不可用，当前显示原文。"
-                else -> "AI 翻译暂不可用，当前显示原文。"
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MochiRoundedRectangle(12.dp))
-                    .background(colors.tertiary.copy(alpha = 0.12f))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = message,
-                    style = MochiTheme.textStyles.labelSmall,
-                    color = colors.onSurface,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    readme.display?.fallbackReason?.let { reason ->
-                        Text(
-                            text = "原因：${readmeErrorReasonLabel(reason)}",
-                            style = MochiTheme.textStyles.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (translation?.retryable != false) {
-                        ReadmeActionPill(text = "重试翻译", onClick = onRetry)
-                    }
-                }
-            }
-        }
-        if (!loading && display?.partial == true) {
-            val translated = translation?.chunksTranslated ?: 0
-            val total = translation?.chunksTotal ?: 0
-            Text(
-                text = "长文档已翻译 $translated/$total 段，超出自动翻译上限的段落保留原文。",
-                style = MochiTheme.textStyles.labelSmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-        if (!loading && translation?.status == "limited" && !failed) {
-            Text(
-                text = "今日 AI 翻译额度已用完。",
-                style = MochiTheme.textStyles.labelSmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ReadmeMarkdownContent(
-    detail: RepoDetailDto,
-    state: DetailUiState,
-    markdown: String,
-    onOpenExternal: (String?, Boolean) -> Unit,
-) {
-    val colors = MochiTheme.colorScheme
-    val blockCount = remember(markdown) { MarkdownParser.parse(markdown).size }
-    var showAll by remember(markdown) { mutableStateOf(false) }
-    val maxBlocks = 16
-    val repoName = detail.fullName.substringAfter('/', detail.fullName)
-    val branch = state.readme?.branch ?: detail.defaultBranch ?: "main"
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MarkdownRenderer(
-            markdown = markdown,
-            owner = detail.owner.login,
-            repo = repoName,
-            branch = branch,
-            onOpenLink = { url -> onOpenExternal(url, false) },
-            maxBlocks = if (showAll) null else maxBlocks,
-        )
-        if (blockCount > maxBlocks) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                ReadmeActionPill(
-                    text = if (showAll) "收起长文档" else "展开全部 README（共 $blockCount 段）",
-                    onClick = { showAll = !showAll },
-                )
-            }
-        }
-        state.readme?.display?.let { display ->
-            if (display.source == "ai_translation") {
-                Text(
-                    text = buildString {
-                        append("当前展示由 ")
-                        append(display.modelId?.takeIf { it.isNotBlank() } ?: "AI")
-                        append(" 生成的简体中文翻译；代码块、命令与链接保持原样。")
-                    },
-                    style = MochiTheme.textStyles.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-private fun readmeErrorReasonLabel(code: String): String = when (code) {
-    "ai_quota" -> "AI 翻译免费额度已用尽（Cloudflare Workers AI）"
-    "daily_limit" -> "达到 GitNote 每日翻译上限"
-    "ai_rate_limit" -> "AI 服务限流"
-    "ai_timeout" -> "AI 服务超时"
-    "translation_disabled" -> "服务端已关闭 README 翻译"
-    "translation_unavailable" -> "服务端未配置翻译模型"
-    "readme_raw_unavailable" -> "原始 README 暂不可用"
-    "ai_auth" -> "AI 服务鉴权失败"
-    "ai_balance" -> "AI 服务余额不足"
-    "ai_upstream" -> "AI 上游服务异常"
-    "invalid_response" -> "翻译结果校验失败"
-    else -> code
-}
-
-@Composable
-private fun ReadmeActionPill(text: String, onClick: () -> Unit) {
-    val colors = MochiTheme.colorScheme
-    Text(
-        text = text,
-        style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
-        color = colors.primary,
-        modifier = Modifier
-            .clip(MochiCapsule)
-            .background(colors.primary.copy(alpha = 0.10f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-    )
-}
-
-private fun readmeSourceBadge(readme: ReadmeDto?, requestedLang: String): String {
-    if (readme == null) return ""
-    val display = readme.display
-    return when (display?.source) {
-        "native_zh" -> "原生中文"
-        "ai_translation" -> if (display.partial) "AI 翻译（部分）" else "AI 翻译"
-        "original_fallback" -> if (requestedLang == "zh") "翻译未完成 · 原文" else "原文"
-        "fallback_excerpt" -> "服务端摘要"
-        "original" -> if (display.language == "zh") "中文原文" else "原文"
-        else -> display?.sourceLabel.orEmpty()
-    }
-}
-
-private fun readmeMarkdownForDisplay(readme: ReadmeDto): String {
-    val displayMarkdown = readme.display?.markdown.orEmpty()
-    if (displayMarkdown.isNotBlank()) return displayMarkdown
-    if (readme.markdown.isNotBlank()) return readme.markdown
-    if (readme.excerpt.isNotBlank()) return readme.excerpt
-    return readme.summaryZh
-}
-
-private fun displayTagline(detail: RepoDetailDto): String {
-    val tagline = detail.content.taglineZh.trim()
-    val description = detail.description?.trim().orEmpty()
-    if (tagline.length >= 30 && description.length > tagline.length && description.take(tagline.length - 1) == tagline.take(tagline.length - 1)) {
-        return if (description.length > 180) description.take(179).trimEnd() + "…" else description
-    }
-    return tagline
-}
-
-private fun detailLicenseLabel(detail: RepoDetailDto): String {
-    val spdx = detail.license?.spdxId?.trim().orEmpty()
-    if (spdx.isNotEmpty()) return "协议 $spdx"
-    val name = detail.license?.name?.trim().orEmpty()
-    if (name.isNotEmpty() && !name.equals("Other", ignoreCase = true) && !name.equals("NOASSERTION", ignoreCase = true)) return name
-    return "未标注开源协议"
 }
 
 @Composable
@@ -1292,7 +949,7 @@ private fun BulletLine(text: String, iconName: String) {
         }
         Text(
             text = text,
-            style = MochiTheme.textStyles.body,
+            style = MochiTheme.textStyles.body.copy(lineHeight = 23.sp),
             color = colors.onSurface,
             modifier = Modifier.weight(1f),
         )
@@ -1321,225 +978,205 @@ private fun TagFlowRow(labels: List<String>, prefix: String) {
     }
 }
 
-private data class ScoreDef(
-    val key: String,
-    val label: String,
-    val value: Float,
-    val weightKey: String? = null,
-)
-
 @Composable
-private fun ScoresCard(scores: ScoresDto) {
-    val defs = listOf(
-        ScoreDef("quality", "综合质量", scores.quality),
-        ScoreDef("value", "实用价值", scores.value, "value"),
-        ScoreDef("popularity", "人气", scores.popularity),
-        ScoreDef("activity", "近期活跃", scores.activity, "activity"),
-        ScoreDef("presentation", "文档呈现", scores.presentation, "presentation"),
-    )
-    InfoCard(title = "GitNote 质量评分", iconName = "sliders-horizontal") {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            defs.forEach { def ->
-                val weight = def.weightKey?.let { scores.weights[it] }?.takeIf { it > 0f }
-                ScoreBar(
-                    label = def.label,
-                    value = def.value,
-                    weightLabel = weight?.let { "权重 ${"%.0f".format(it * 100)}%" },
-                )
-                val explanation = scores.explanations[def.key]
-                if (!explanation.isNullOrBlank()) {
-                    Text(
-                        text = explanation,
-                        style = MochiTheme.textStyles.labelSmall,
-                        color = MochiTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (!scores.formulaNotes.isNullOrBlank()) {
-                Text(
-                    text = "评分规则：${scores.formulaNotes}",
-                    style = MochiTheme.textStyles.labelSmall,
-                    color = MochiTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = "评分由后端根据公开仓库数据与规则计算，用于辅助发现与比较，不代表项目的绝对质量。",
-                style = MochiTheme.textStyles.labelSmall,
-                color = MochiTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ScoreBar(label: String, value: Float, weightLabel: String? = null) {
-    val colors = MochiTheme.colorScheme
-    val clamped = (value / 100f).coerceIn(0f, 1f)
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = label,
-                style = MochiTheme.textStyles.footnote,
-                color = colors.onSurfaceVariant,
-            )
-            if (!weightLabel.isNullOrBlank()) {
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = weightLabel,
-                    style = MochiTheme.textStyles.labelSmall,
-                    color = colors.onSurfaceVariant.copy(alpha = 0.8f),
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = "%.0f".format(value),
-                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-                color = colors.onSurface,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(MochiCapsule)
-                .background(colors.surfaceContainerHigh),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(clamped)
-                    .height(6.dp)
-                    .clip(MochiCapsule)
-                    .background(colors.primary),
-            )
-        }
+private fun ReadmeEntry(
+    detail: RepoDetailDto,
+    onOpenReadme: (String, String) -> Unit,
+) {
+    val path = detail.readme?.path?.takeIf { it.isNotBlank() } ?: "README.md"
+    MochiListSection(
+        header = "README 文档",
+        footer = "README 在独立页面中完整展示，优先使用仓库自带中文版本，并可切换原文。",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        MochiListRow(
+            title = "阅读完整 README",
+            subtitle = "$path · 支持 Markdown 渲染与中文优先",
+            leading = { MochiLucideIcon("book-open", size = 18.dp) },
+            chevron = true,
+            onClick = {
+                val repoName = detail.fullName.substringAfter('/', detail.fullName)
+                onOpenReadme(detail.owner.login, repoName)
+            },
+        )
     }
 }
 
 @Composable
 private fun ReleasesSection(
-    releases: List<ReleaseDto>,
-    fullName: String,
+    detail: RepoDetailDto,
     onOpenExternal: (String?, Boolean) -> Unit,
 ) {
     val colors = MochiTheme.colorScheme
-    val releasesUrl = "https://github.com/$fullName/releases"
+    val releases = detail.releases
+    val sorted = remember(releases) {
+        releases.sortedWith(
+            compareBy<ReleaseDto> { it.publishedAt.isNullOrBlank() }
+                .thenByDescending { it.publishedAt ?: "" },
+        )
+    }
+    val fallbackLatestTag = remember(sorted) {
+        if (sorted.any { it.isLatest }) {
+            null
+        } else {
+            sorted.firstOrNull { !it.isPrerelease && !it.publishedAt.isNullOrBlank() }?.let { it.tag ?: it.name }
+        }
+    }
+    val releasesUrl = "https://github.com/${detail.fullName}/releases"
     var showAllReleases by rememberSaveable { mutableStateOf(false) }
-    val visible = if (showAllReleases) releases else releases.take(3)
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MochiLucideIcon("tag", size = 18.dp, tint = colors.primary)
-            Text(
-                text = "近期版本",
-                style = MochiTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-            if (releases.isNotEmpty()) {
+    val visible = if (showAllReleases) sorted else sorted.take(3)
+    val fullNameParts = detail.fullName.split("/")
+    val owner = fullNameParts.getOrElse(0) { detail.owner.login }
+    val repoName = fullNameParts.getOrElse(1) { detail.fullName }
+
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        GroupHeader(title = "近期版本") {
+            if (sorted.isNotEmpty()) {
                 Text(
-                    text = "共 ${releases.size} 个",
+                    text = "共 ${sorted.size} 个",
                     style = MochiTheme.textStyles.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
             }
         }
-        if (releases.isEmpty()) {
+        if (sorted.isEmpty()) {
             MochiSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = MochiRoundedRectangle(16.dp),
+                shape = MochiRoundedRectangle(18.dp),
                 color = colors.surfaceContainerLow,
                 onClick = { onOpenExternal(releasesUrl, true) },
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MochiLucideIcon("tag", size = 16.dp, tint = colors.primary)
+                        Text(
+                            text = "暂无 Release 版本",
+                            style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                        )
+                    }
                     Text(
-                        text = "暂无 Release 版本",
-                        style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        text = "该项目还没有发布版本标签，可前往 GitHub 查看提交记录与更新说明。",
+                        text = "该项目尚未发布正式版本，可前往 GitHub 查看仓库动态。",
                         style = MochiTheme.textStyles.footnote,
                         color = colors.onSurfaceVariant,
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MochiLucideIcon("git-branch", size = 14.dp, tint = colors.primary)
+                        Text(
+                            text = "在 GitHub 查看 Releases",
+                            style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.primary,
+                        )
+                    }
                 }
             }
-            return@Column
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            visible.forEach { release ->
-                ReleaseCard(
-                    release = release,
-                    fallbackUrl = release.htmlUrl ?: release.tag?.let { "$releasesUrl/tag/$it" } ?: releasesUrl,
-                    onOpenExternal = onOpenExternal,
-                )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                visible.forEach { release ->
+                    val tagKey = release.tag ?: release.name
+                    val isLatest = release.isLatest || (fallbackLatestTag != null && tagKey == fallbackLatestTag)
+                    ReleaseCard(
+                        release = release,
+                        owner = owner,
+                        repo = repoName,
+                        branch = detail.defaultBranch ?: "main",
+                        isLatest = isLatest,
+                        fallbackUrl = release.htmlUrl ?: release.tag?.let { "$releasesUrl/tag/$it" } ?: releasesUrl,
+                        onOpenExternal = onOpenExternal,
+                    )
+                }
             }
-        }
-        if (releases.size > 3) {
-            Spacer(Modifier.height(8.dp))
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                ReadmeActionPill(
-                    text = if (showAllReleases) "收起版本列表" else "展开全部版本（共 ${releases.size} 个）",
-                    onClick = { showAllReleases = !showAllReleases },
-                )
+            if (sorted.size > 3) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    ActionPill(
+                        text = if (showAllReleases) "收起版本列表" else "展开全部版本（共 ${sorted.size} 个）",
+                        onClick = { showAllReleases = !showAllReleases },
+                    )
+                }
             }
         }
     }
 }
 
-private fun cleanReleaseBody(raw: String): String {
-    if (raw.isBlank()) return ""
-    return raw
-        .replace(Regex("(?m)^\\s{0,3}#{1,6}\\s*"), "")
-        .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
-        .replace(Regex("__(.+?)__"), "$1")
-        .replace(Regex("`([^`]+)`"), "$1")
-        .replace(Regex("!\\[[^\\]]*]\\([^)]*\\)"), "")
-        .replace(Regex("\\[([^\\]]+)]\\(([^)]+)\\)"), "$1")
-        .replace(Regex("(?m)^\\s*[-*+]\\s+"), "• ")
-        .replace(Regex("\\n{3,}"), "\n\n")
-        .trim()
-}
-
 @Composable
 private fun ReleaseCard(
     release: ReleaseDto,
+    owner: String,
+    repo: String,
+    branch: String,
+    isLatest: Boolean,
     fallbackUrl: String,
     onOpenExternal: (String?, Boolean) -> Unit,
 ) {
     val colors = MochiTheme.colorScheme
-    var bodyExpanded by remember(release.tag, release.name) { mutableStateOf(false) }
-    val body = cleanReleaseBody(release.bodyExcerpt?.trim().orEmpty())
-    val bodyIsLong = body.length > 160 || body.count { it == '\n' } >= 3
+    var bodyExpanded by rememberSaveable(release.tag, release.name) { mutableStateOf(false) }
+    val body = release.bodyExcerpt?.trim().orEmpty()
+    val isLong = remember(body) { releaseNotesIsLong(body) }
+    val annotated = remember(body, owner, repo, branch, colors.primary, colors.surfaceContainerHigh) {
+        if (body.isBlank()) {
+            null
+        } else {
+            buildReleaseNotesAnnotatedString(
+                markdown = body,
+                owner = owner,
+                repo = repo,
+                branch = branch,
+                baseDir = "",
+                linkColor = colors.primary,
+                codeBackground = colors.surfaceContainerHigh,
+            )
+        }
+    }
+    val version = release.tag?.takeIf { it.isNotBlank() }
+        ?: release.name?.takeIf { it.isNotBlank() }
+        ?: "未命名版本"
+    val extraName = release.name?.takeIf { it.isNotBlank() && it != release.tag }
+
     MochiSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MochiRoundedRectangle(16.dp),
+        shape = MochiRoundedRectangle(18.dp),
         color = colors.surfaceContainerLow,
-        onClick = { onOpenExternal(fallbackUrl, true) },
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp).animateContentSize(),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = release.tag ?: release.name ?: "未命名版本",
-                    style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                    text = version,
+                    style = MochiTheme.textStyles.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = colors.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (isLatest) {
+                    TagPill(
+                        text = "Latest",
+                        background = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer,
+                    )
+                }
                 if (release.isPrerelease) {
-                    TagPill(text = "预发布")
+                    TagPill(
+                        text = "预发布",
+                        background = colors.tertiary.copy(alpha = 0.18f),
+                        contentColor = colors.onSurface,
+                    )
                 }
             }
-            release.name?.takeIf { it.isNotBlank() && it != release.tag }?.let { name ->
-                Spacer(Modifier.height(2.dp))
+            if (extraName != null) {
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    text = name,
+                    text = extraName,
                     style = MochiTheme.textStyles.footnote,
                     color = colors.onSurfaceVariant,
                     maxLines = 2,
@@ -1550,28 +1187,35 @@ private fun ReleaseCard(
                 val absolute = TextFormat.formatDate(iso)
                 val relative = TextFormat.relativeTime(iso)
                 if (absolute.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (relative.isNotBlank()) "$absolute · $relative" else absolute,
-                        style = MochiTheme.textStyles.labelSmall,
-                        color = colors.onSurfaceVariant,
-                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        MochiLucideIcon("clock", size = 12.dp, tint = colors.onSurfaceVariant)
+                        Text(
+                            text = if (relative.isNotBlank()) "$absolute · $relative" else absolute,
+                            style = MochiTheme.textStyles.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            if (body.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (bodyExpanded) body else TextFormat.excerptLines(body, 220),
-                    style = MochiTheme.textStyles.footnote,
-                    color = colors.onSurfaceVariant,
-                    maxLines = if (bodyExpanded) Int.MAX_VALUE else 4,
-                    overflow = TextOverflow.Ellipsis,
+            if (annotated != null && annotated.length > 0) {
+                Spacer(Modifier.height(10.dp))
+                val expanded = !isLong || bodyExpanded
+                MarkdownLinkText(
+                    annotated = annotated,
+                    style = MochiTheme.textStyles.footnote.copy(color = colors.onSurfaceVariant, lineHeight = 21.sp),
+                    maxLines = if (expanded) Int.MAX_VALUE else 6,
+                    overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    onOpenLink = { url -> onOpenExternal(url, false) },
                 )
-                if (bodyIsLong) {
+                if (isLong) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = if (bodyExpanded) "收起更新说明" else "展开更新说明",
-                        style = MochiTheme.textStyles.labelSmall,
+                        style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = colors.primary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -1579,9 +1223,158 @@ private fun ReleaseCard(
                             .padding(vertical = 4.dp, horizontal = 2.dp),
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.outlineVariant.copy(alpha = 0.4f)),
+                )
+                Spacer(Modifier.height(8.dp))
+            } else {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.outlineVariant.copy(alpha = 0.4f)),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onOpenExternal(fallbackUrl, true) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MochiLucideIcon("git-branch", size = 14.dp, tint = colors.primary)
+                Text(
+                    text = "在 GitHub 查看完整 Release",
+                    style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = colors.primary,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "↗",
+                    style = MochiTheme.textStyles.labelSmall,
+                    color = colors.primary,
+                )
             }
         }
     }
+}
+
+@Composable
+private fun ActionPill(text: String, onClick: () -> Unit) {
+    val colors = MochiTheme.colorScheme
+    Text(
+        text = text,
+        style = MochiTheme.textStyles.labelSmall.copy(fontWeight = FontWeight.Medium),
+        color = colors.primary,
+        modifier = Modifier
+            .clip(MochiCapsule)
+            .background(colors.primary.copy(alpha = 0.10f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    )
+}
+
+private fun normalizeText(text: String): String = text.trim().lowercase().replace(Regex("\\s+"), " ")
+
+private fun dedupeLines(items: List<String>, alreadyPresent: List<String>): List<String> {
+    val existing = alreadyPresent.map { normalizeText(it) }.filter { it.isNotEmpty() }.toMutableList()
+    val result = ArrayList<String>()
+    for (raw in items) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) continue
+        val normalized = normalizeText(trimmed)
+        if (normalized.isEmpty()) continue
+        val duplicate = existing.any { known ->
+            known == normalized || (normalized.length >= 8 && known.contains(normalized))
+        }
+        if (duplicate) continue
+        existing.add(normalized)
+        result.add(trimmed)
+    }
+    return result
+}
+
+private fun dedupeHighlights(
+    items: List<ContentFeatureDto>,
+    alreadyPresent: List<String>,
+): List<ContentFeatureDto> {
+    val existing = alreadyPresent.map { normalizeText(it) }.filter { it.isNotEmpty() }.toMutableList()
+    val result = ArrayList<ContentFeatureDto>()
+    for (raw in items) {
+        val name = raw.name.trim()
+        val detail = raw.detail.trim()
+        if (name.isEmpty() && detail.isEmpty()) continue
+        val displayName = name.ifEmpty { detail }
+        val displayDetail = if (name.isEmpty()) "" else detail
+        val key = normalizeText("$displayName $displayDetail")
+        if (key.isEmpty()) continue
+        val duplicate = existing.any { known ->
+            known == key || (key.length >= 8 && known.contains(key)) || (normalizeText(displayName).length >= 8 && known.contains(normalizeText(displayName)))
+        }
+        if (duplicate) continue
+        existing.add(key)
+        result.add(ContentFeatureDto(name = displayName, detail = displayDetail))
+    }
+    return result
+}
+
+private fun dedupeFeatures(
+    items: List<ContentFeatureDto>,
+    alreadyPresent: List<String>,
+): List<ContentFeatureDto> {
+    val existing = alreadyPresent.map { normalizeText(it) }.filter { it.isNotEmpty() }.toMutableList()
+    val result = ArrayList<ContentFeatureDto>()
+    for (feature in items) {
+        val name = feature.name.trim()
+        val detail = feature.detail.trim()
+        if (name.isEmpty() && detail.isEmpty()) continue
+        val key = normalizeText("$name $detail")
+        if (key.isEmpty()) continue
+        val duplicate = existing.any { known -> known == key || (key.length >= 8 && known.contains(key)) }
+        if (duplicate) continue
+        existing.add(key)
+        result.add(feature.copy(name = name.ifEmpty { detail }, detail = if (name.isEmpty()) "" else detail))
+    }
+    return result
+}
+
+private fun normalizeTag(label: String): String = label.trim().lowercase().replace(Regex("[\\s_]+"), "-")
+
+private fun cleanTags(labels: List<String>, usedKeys: MutableSet<String>): List<String> {
+    val result = ArrayList<String>()
+    for (raw in labels) {
+        val label = raw.trim().trimStart('#')
+        if (label.isEmpty()) continue
+        val key = normalizeTag(label)
+        if (key.isEmpty()) continue
+        if (usedKeys.add(key)) result.add(label)
+    }
+    return result
+}
+
+private fun displayTagline(detail: RepoDetailDto): String {
+    val tagline = detail.content.taglineZh.trim()
+    val description = detail.description?.trim().orEmpty()
+    if (tagline.length >= 30 && description.length > tagline.length && description.take(tagline.length - 1) == tagline.take(tagline.length - 1)) {
+        return if (description.length > 180) description.take(179).trimEnd() + "…" else description
+    }
+    return tagline
+}
+
+private fun detailLicenseLabel(detail: RepoDetailDto): String {
+    val spdx = detail.license?.spdxId?.trim().orEmpty()
+    if (spdx.isNotEmpty()) return "协议 $spdx"
+    val name = detail.license?.name?.trim().orEmpty()
+    if (name.isNotEmpty() && !name.equals("Other", ignoreCase = true) && !name.equals("NOASSERTION", ignoreCase = true)) return name
+    return "未标注开源协议"
 }
 
 @Composable

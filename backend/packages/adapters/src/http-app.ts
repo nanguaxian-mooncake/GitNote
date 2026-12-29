@@ -12,6 +12,7 @@ import {
   deleteAccount,
   deleteCollection,
   getCoverSeed,
+  getHomeFeed,
   getMe,
   getPreferences,
   getRepoDetail,
@@ -62,7 +63,11 @@ import {
   failTask,
   getContentById,
   getDailyMetrics,
+  getDiscoveryStatus,
+  getRecommendationMetrics,
   getRepositoryById,
+  getSource,
+  updateSource,
   getRepositoryByFullName,
   getTask,
   listReviewQueue,
@@ -358,7 +363,7 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
             min_app_version: '0.1.0',
             feed: { default_limit: 20, max_limit: MAX_LIMIT, channels: ['recommend', 'hot', 'new'] },
             default_weights: { interest: 0.5, popularity: 0.3, discovery: 0.2 },
-            features: { anonymous_auth: true, bookmarks: true, interactions: true, reports: false, personalization: 'rules_v1' },
+            features: { anonymous_auth: true, bookmarks: true, interactions: true, reports: false, personalization: 'rules_v2', home_feed: true, dynamic_discovery: true },
             cover: { width: GENERATED_COVER_WIDTH, height: GENERATED_COVER_HEIGHT, aspect_ratio: GENERATED_COVER_ASPECT, generated_svg_url: '/v1/covers/{repo_id}.svg' },
             scoring_version: SCORING_CONFIG_V1.version,
             categories: CATEGORIES.map((category) => ({ slug: category.slug, name_zh: category.nameZh, color: category.color, sort_order: category.sortOrder })),
@@ -473,7 +478,7 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
 
       // ---- feed & public lists ----
       if (path === '/v1/feed' && method === 'GET') {
-        await requireAuth(request, now);
+        const auth = await requireAuth(request, now);
         const result = await listFeedCards(
           db,
           {
@@ -482,10 +487,29 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
             language: url.searchParams.get('language'),
             cursor: url.searchParams.get('cursor'),
             limit: limitParam(url),
+            userId: auth.user.id,
           },
           now,
         );
         return jsonResponse({ items: result.items }, { cursor: result.cursor, has_more: result.has_more }, requestId, { cacheControl: 'private, no-store' });
+      }
+      if (path === '/v1/feed/home' && method === 'GET') {
+        const auth = await requireAuth(request, now);
+        const category = url.searchParams.get('category');
+        const language = url.searchParams.get('language');
+        const limitRaw = intParam(url, 'limit', { min: 1, max: 30 });
+        const result = await getHomeFeed(
+          db,
+          auth.user.id,
+          { category: category || null, language: language || null, cursor: url.searchParams.get('cursor'), limit: limitRaw ?? 12 },
+          now,
+        );
+        return jsonResponse(
+          result as unknown as Record<string, unknown>,
+          { cursor: result.cursor, has_more: result.has_more },
+          requestId,
+          { cacheControl: 'private, no-store' },
+        );
       }
       if (path === '/v1/repos/trending' && method === 'GET') {
         const window = url.searchParams.get('window') ?? '24h';
@@ -879,6 +903,50 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
           }
           const rows = await db.prepare('SELECT id, full_name, stars, lifecycle, deleted_at, updated_at FROM repositories ORDER BY updated_at DESC LIMIT 50').all();
           return jsonResponse({ items: rows.results }, {}, requestId, { cacheControl: 'no-store' });
+        }
+        if (path === '/internal/discovery/status' && method === 'GET') {
+          return jsonResponse(await getDiscoveryStatus(db, now), {}, requestId, { cacheControl: 'no-store' });
+        }
+        if (path === '/internal/discovery/run' && method === 'POST') {
+          const body = await readJsonBody(request);
+          const sourceId = typeof body.source_id === 'string' ? body.source_id.trim() : '';
+          const topic = typeof body.topic === 'string' ? body.topic.trim().toLowerCase() : '';
+          if (!sourceId && !topic) throw new ApiError('INVALID_REQUEST', 'source_id 或 topic 必填', 400);
+          let enqueued;
+          if (sourceId) {
+            const source = await getSource(db, sourceId);
+            if (!source) throw new ApiError('NOT_FOUND', '发现源不存在', 404);
+            await updateSource(db, sourceId, { enabled: true }, now);
+            await db.prepare('UPDATE discovery_sources SET next_run_at = ?, updated_at = ? WHERE id = ?').bind(now, now, sourceId).run();
+            enqueued = await enqueueDiscoveryTasks(db, now, [sourceId]);
+          } else {
+            const topicRow = await db
+              .prepare('SELECT topic, cursor_page, max_pages, category_slug FROM github_topics WHERE topic = ?')
+              .bind(topic)
+              .first<{ topic: string; cursor_page: number; max_pages: number; category_slug: string | null }>();
+            if (!topicRow) throw new ApiError('NOT_FOUND', 'Topic 不存在', 404);
+            await db.prepare('UPDATE github_topics SET next_scan_at = ?, updated_at = ? WHERE topic = ?').bind(now, now, topic).run();
+            const page = Number(topicRow.cursor_page ?? 0) % Math.max(1, Number(topicRow.max_pages ?? 1));
+            const task = await enqueueTask(
+              db,
+              {
+                taskType: 'DISCOVER',
+                targetType: 'topic',
+                targetKey: `topic:${topic}`,
+                payload: { source_id: `topic:${topic}`, source_type: 'TOPIC_SCAN', topic, page, max_pages: topicRow.max_pages, category_slug: topicRow.category_slug },
+                priority: 3,
+                idempotencyKey: `manual-topic:${topic}:${Math.floor(now / 60_000)}`,
+              },
+              now,
+            );
+            enqueued = { created: task.enqueued ? 1 : 0, sources: 0, topics: task.enqueued ? 1 : 0, tasks: [{ id: task.id, source_id: `topic:${topic}` }] };
+          }
+          return jsonResponse({ triggered: { source_id: sourceId || null, topic: topic || null }, enqueued }, {}, requestId, { cacheControl: 'no-store' });
+        }
+        if (path === '/internal/recommendation/metrics' && method === 'GET') {
+          const day = url.searchParams.get('day') ?? dayKeyUtc(now);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ApiError('INVALID_REQUEST', 'day 格式应为 YYYY-MM-DD', 400);
+          return jsonResponse(await getRecommendationMetrics(db, day), {}, requestId, { cacheControl: 'no-store' });
         }
         if ((path === '/internal/ai/status' || path === '/internal/ai/metrics') && method === 'GET') {
           const day = url.searchParams.get('day') ?? dayKeyUtc(now);

@@ -92,13 +92,13 @@ test('scoring: emerging candidate rule requires growth and completeness', () => 
   assert.ok(emerging.subScores.growth >= 60);
   assert.ok(emerging.subScores.completeness >= 40);
 
-  const noGrowth = computeScores(
+  const oldProject = computeScores(
     baseInputs({
       stars: 600,
       forks: 40,
       contributors: 3,
       releases12m: 1,
-      createdAt: recent,
+      createdAt: FIXED_NOW - 500 * 86_400_000,
       pushedAt: FIXED_NOW - 86_400_000,
       aiValueScore: 35,
       aiPresentationScore: 50,
@@ -111,7 +111,30 @@ test('scoring: emerging candidate rule requires growth and completeness', () => 
       sourceType: 'SEARCH_TOPIC_NEW',
     }),
   );
-  assert.notEqual(noGrowth.eligibility, 'emerging');
+  assert.notEqual(oldProject.eligibility, 'emerging');
+
+  // New projects without a 7-day snapshot use age-adjusted velocity so small but growing projects can emerge.
+  const newGrowing = computeScores(
+    baseInputs({
+      stars: 60,
+      forks: 4,
+      contributors: 2,
+      releases12m: 1,
+      createdAt: FIXED_NOW - 25 * 86_400_000,
+      pushedAt: FIXED_NOW - 86_400_000,
+      aiValueScore: 35,
+      aiPresentationScore: 50,
+      validImages: 1,
+      stars7dAgo: null,
+      readmeBytes: 1200,
+      hasChangelog: false,
+      hasRelease: false,
+      hasDemo: false,
+      sourceType: 'SEARCH_TOPIC_NEW',
+    }),
+  );
+  assert.equal(newGrowing.eligibility, 'emerging');
+  assert.ok(newGrowing.subScores.growth >= 60);
 });
 
 test('readme: extracts non-badge images, resolves relative URLs, and detects sections', () => {
@@ -213,7 +236,8 @@ test('content: validates good AI output and rejects unsafe or incomplete output'
   assert.equal(good.ok, true);
   assert.ok(good.normalized);
   assert.equal(good.normalized.category_slug, 'android');
-  assert.equal(good.normalized.value_score, 85);
+  assert.deepEqual(good.normalized.highlights[0], { name: '本地优先设计', detail: '无需联网即可完成日常记录与整理' });
+  assert.equal('value_score' in good.normalized, false);
 
   const urlOutput = validateAiOutput(makeAiOutput(input, { summary_zh: '这是一个包含链接 https://evil.example.com 的项目介绍，内容长度足够长，用于测试 URL 检测是否能够正常拦截并返回错误信息，确保模型不会输出外部链接。' }), input);
   assert.equal(urlOutput.ok, false);
@@ -227,9 +251,33 @@ test('content: validates good AI output and rejects unsafe or incomplete output'
   assert.equal(injection.ok, false);
   assert.ok(injection.errors.some((error) => error.startsWith('injection_in_output')));
 
-  const fewFeatures = validateAiOutput(makeAiOutput(input, { features: [{ name: 'a', detail: 'b' }] }), input);
-  assert.equal(fewFeatures.ok, false);
-  assert.ok(fewFeatures.errors.some((error) => error.startsWith('features_too_few')));
+  const sparseFeatures = validateAiOutput(makeAiOutput(input, { features: [{ name: 'a', detail: '' }] }), input);
+  assert.equal(sparseFeatures.ok, true);
+  assert.deepEqual(sparseFeatures.normalized?.features, []);
+  assert.ok(sparseFeatures.warnings.includes('feature_invalid_skipped'));
+
+  const legacyHighlights = validateAiOutput(makeAiOutput(input, { highlights: ['文档清晰'] }), input);
+  assert.equal(legacyHighlights.ok, true);
+  assert.deepEqual(legacyHighlights.normalized?.highlights, [{ name: '文档清晰', detail: '' }]);
+
+  const duplicateModules = validateAiOutput(
+    makeAiOutput(input, {
+      reason_zh: '总结文档与本地存储',
+      features: [
+        { name: '本地优先设计', detail: '无需联网即可完成日常记录与整理' },
+        { name: 'Markdown 支持', detail: '提供简洁的编辑与阅读体验' },
+      ],
+      highlights: [{ name: '本地优先设计', detail: '无需联网即可完成日常记录与整理' }],
+      use_cases: ['日常笔记记录'],
+      value_evidence: [],
+    }),
+    input,
+  );
+  assert.equal(duplicateModules.ok, true);
+  assert.equal(duplicateModules.normalized?.highlights.length, 1);
+  assert.equal(duplicateModules.normalized?.features.length, 1);
+  assert.equal(duplicateModules.normalized?.features[0]?.name, 'Markdown 支持');
+  assert.ok(duplicateModules.warnings.includes('cross_module_duplicates_removed'));
 
   const hallucinatedTech = validateAiOutput(makeAiOutput(input, { tech_stack: ['Kotlin', 'FakeFrameworkXYZ'] }), input);
   assert.equal(hallucinatedTech.ok, true);
@@ -246,8 +294,11 @@ test('content: template fallback builds valid normalized content', () => {
   const validation = validateAiOutput(template.raw, input);
   assert.equal(validation.ok, true);
   assert.equal(template.normalized.confidence, 0.3);
-  assert.equal(template.normalized.value_score, 50);
   assert.ok(template.normalized.summary_zh.length >= 40);
+  assert.deepEqual(template.normalized.features, []);
+  assert.deepEqual(template.normalized.highlights, []);
+  assert.equal(template.normalized.reason_zh, '');
+  assert.deepEqual(template.normalized.value_evidence, []);
   assert.ok(template.normalized.topics.length >= 3);
 });
 

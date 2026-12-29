@@ -2,12 +2,13 @@ import type { Db, DbStatement } from './db.ts';
 import type { GitHubRelease, ImageCandidate, ScoringConfig } from '../../domain/src/types.ts';
 import {
   buildDiscoverySourceSeeds,
+  buildTopicScanSeeds,
   CATEGORIES,
   CATEGORY_BY_SLUG,
   LANGUAGE_SEEDS,
   SCORING_CONFIG_V1,
 } from '../../domain/src/config.ts';
-import { dayKeyUtc, msFromIso, nowMs } from '../../domain/src/time.ts';
+import { dayKeyUtc, isoFromMs, msFromIso, nowMs } from '../../domain/src/time.ts';
 import { sha256Hex, ulid } from '../../domain/src/id.ts';
 import { buildSearchDocumentFields } from '../../engine-core/src/search.ts';
 import { GENERATED_COVER_ASPECT, GENERATED_COVER_HEIGHT, GENERATED_COVER_WIDTH } from '../../engine-core/src/images.ts';
@@ -75,27 +76,68 @@ export async function seedConfig(db: Db, now: number = nowMs()): Promise<{ categ
     .run();
   let sourcesCount = 0;
   for (const source of buildDiscoverySourceSeeds()) {
-    const result = await db
-      .prepare(
-        `INSERT OR IGNORE INTO discovery_sources
-          (id, source_type, category_slug, query_template, params_json, interval_minutes, priority, hourly_budget, enabled, next_run_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-      )
-      .bind(
-        source.id,
-        source.sourceType,
-        source.categorySlug,
-        source.queryTemplate,
-        JSON.stringify(source.params),
-        source.intervalMinutes,
-        source.priority,
-        source.hourlyBudget,
-        now,
-        now,
-        now,
-      )
-      .run();
-    sourcesCount += result.meta.changes ?? 0;
+    const existing = await db
+      .prepare('SELECT id, source_type, category_slug, query_template, params_json, interval_minutes, priority, hourly_budget, enabled FROM discovery_sources WHERE id = ?')
+      .bind(source.id)
+      .first<{
+        id: string;
+        source_type: string;
+        category_slug: string | null;
+        query_template: string | null;
+        params_json: string;
+        interval_minutes: number;
+        priority: number;
+        hourly_budget: number;
+        enabled: number;
+      }>();
+    const paramsJson = JSON.stringify(source.params);
+    if (!existing) {
+      await db
+        .prepare(
+          `INSERT INTO discovery_sources
+            (id, source_type, category_slug, query_template, params_json, interval_minutes, priority, hourly_budget, enabled, next_run_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        )
+        .bind(source.id, source.sourceType, source.categorySlug, source.queryTemplate, paramsJson, source.intervalMinutes, source.priority, source.hourlyBudget, now, now, now)
+        .run();
+      sourcesCount++;
+      continue;
+    }
+    const changed =
+      existing.source_type !== source.sourceType ||
+      existing.category_slug !== source.categorySlug ||
+      existing.query_template !== source.queryTemplate ||
+      existing.params_json !== paramsJson ||
+      Number(existing.interval_minutes) !== source.intervalMinutes ||
+      Number(existing.priority) !== source.priority ||
+      Number(existing.hourly_budget) !== source.hourlyBudget ||
+      Number(existing.enabled) !== 1;
+    if (changed) {
+      await db
+        .prepare(
+          `UPDATE discovery_sources
+           SET source_type = ?, category_slug = ?, query_template = ?, params_json = ?, interval_minutes = ?, priority = ?, hourly_budget = ?,
+               enabled = 1,
+               next_run_at = CASE WHEN enabled = 0 THEN ? ELSE COALESCE(next_run_at, ?) END,
+               consecutive_failures = CASE WHEN enabled = 0 THEN 0 ELSE consecutive_failures END,
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .bind(source.sourceType, source.categorySlug, source.queryTemplate, paramsJson, source.intervalMinutes, source.priority, source.hourlyBudget, now, now, now, source.id)
+        .run();
+    }
+  }
+  for (const scan of buildTopicScanSeeds()) {
+    const existing = await db.prepare('SELECT topic FROM github_topics WHERE topic = ?').bind(scan.topic).first();
+    if (!existing) {
+      await db
+        .prepare(
+          `INSERT INTO github_topics (topic, category_slug, enabled, priority, cursor_page, max_pages, interval_minutes, next_scan_at, source_origin, created_at, updated_at)
+           VALUES (?, ?, 1, ?, 0, ?, ?, ?, 'seed', ?, ?)`,
+        )
+        .bind(scan.topic, scan.categorySlug, scan.priority, scan.maxPages, scan.intervalMinutes, now, now, now)
+        .run();
+    }
   }
   return { categories: CATEGORIES.length, topics: topicsCount, sources: sourcesCount };
 }
@@ -160,6 +202,16 @@ export interface RepoRow {
   repo_pushed_at: number | null;
   last_synced_at: number | null;
   deleted_at: number | null;
+  candidate_status: string;
+  evaluated_at: number | null;
+  eval_version: string | null;
+  eval_score: number | null;
+  eval_verdict: string | null;
+  eval_json: string | null;
+  next_eval_at: number | null;
+  discovery_count: number;
+  last_discovered_at: number | null;
+  last_expanded_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -318,6 +370,16 @@ export async function upsertRepository(db: Db, input: RepoInput, opts: { source?
     repo_pushed_at: input.repo_pushed_at ?? null,
     last_synced_at: input.last_synced_at ?? null,
     deleted_at: null,
+    candidate_status: 'discovered',
+    evaluated_at: null,
+    eval_version: null,
+    eval_score: null,
+    eval_verdict: null,
+    eval_json: null,
+    next_eval_at: null,
+    discovery_count: 0,
+    last_discovered_at: null,
+    last_expanded_at: null,
     created_at: now,
     updated_at: now,
   };
@@ -598,11 +660,11 @@ export async function recordQualityScore(
 export interface QualityRow {
   quality_score: number;
   popularity_score: number;
+  growth_score: number;
   value_score: number;
   activity_score: number;
   community_score: number;
   completeness_score: number;
-  growth_score: number;
   presentation_score: number;
   eligibility: string;
   inputs_json: string;
@@ -695,7 +757,7 @@ export async function insertProjectContent(
       id, input.repoId, version, input.sourceFingerprint, input.modelId, input.promptVersion, input.schemaVersion ?? 'v1', input.status,
       input.content.title_zh, input.content.tagline_zh, input.content.summary_zh, JSON.stringify(input.content.features), JSON.stringify(input.content.highlights),
       JSON.stringify(input.content.use_cases), JSON.stringify(input.content.audience), JSON.stringify(input.content.tech_stack), input.content.category_slug,
-      JSON.stringify(input.content.topics), input.content.reason_zh, input.content.value_score, input.content.presentation_score, input.content.confidence,
+      JSON.stringify(input.content.topics), input.content.reason_zh, null, null, input.content.confidence,
       JSON.stringify(input.content.value_evidence), input.tokensIn ?? 0, input.tokensOut ?? 0, input.costMicros ?? 0, input.generatedAt ?? now,
       input.status === 'approved' ? now : null, now, now,
     )
@@ -740,6 +802,11 @@ export async function approveContent(db: Db, contentId: string, note: string | n
   });
   const qualityScore = score?.quality_score ?? 0;
   const popularityScore = score?.popularity_score ?? 0;
+  const growthScore = score?.growth_score ?? 0;
+  const scoreInputs = parseJson<Record<string, unknown>>(score?.inputs_json ?? '{}', {});
+  const stars7dAgoRaw = scoreInputs.stars7dAgo;
+  const stars7dAgo = typeof stars7dAgoRaw === 'number' && Number.isFinite(stars7dAgoRaw) ? Math.max(0, Math.trunc(stars7dAgoRaw)) : null;
+  const starDelta7d = stars7dAgo !== null ? Math.max(0, repo.stars - stars7dAgo) : 0;
   const lifecycle = score?.eligibility === 'emerging' ? 'emerging' : repo.lifecycle;
   const statements: DbStatement[] = [
     db.prepare("UPDATE project_contents SET status = 'superseded', updated_at = ? WHERE repo_id = ? AND status = 'approved' AND id <> ?").bind(now, content.repo_id, content.id),
@@ -747,18 +814,27 @@ export async function approveContent(db: Db, contentId: string, note: string | n
     db.prepare("UPDATE project_contents SET status = 'approved', reviewed_at = ?, updated_at = ?, review_note = COALESCE(?, review_note) WHERE id = ?").bind(now, now, note, content.id),
     db
       .prepare(
-        `INSERT INTO feed_pool (repo_id, category_slug, quality_score, popularity_score, lifecycle, published_at, cover_image_id, title_zh, tagline_zh, lang, stars, topics_json, freshness_bucket, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO feed_pool (repo_id, category_slug, quality_score, popularity_score, lifecycle, published_at, cover_image_id, title_zh, tagline_zh, lang, stars, topics_json, freshness_bucket, growth_score, star_delta_7d, stars_7d_ago, first_published_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(repo_id) DO UPDATE SET
            category_slug = excluded.category_slug, quality_score = excluded.quality_score, popularity_score = excluded.popularity_score,
            lifecycle = excluded.lifecycle, published_at = COALESCE(feed_pool.published_at, excluded.published_at), cover_image_id = excluded.cover_image_id,
            title_zh = excluded.title_zh, tagline_zh = excluded.tagline_zh, lang = excluded.lang, stars = excluded.stars, topics_json = excluded.topics_json,
-           freshness_bucket = excluded.freshness_bucket, updated_at = excluded.updated_at`,
+           freshness_bucket = excluded.freshness_bucket, growth_score = excluded.growth_score, star_delta_7d = excluded.star_delta_7d,
+           stars_7d_ago = COALESCE(excluded.stars_7d_ago, feed_pool.stars_7d_ago),
+           first_published_at = COALESCE(feed_pool.first_published_at, excluded.first_published_at), updated_at = excluded.updated_at`,
       )
       .bind(
         content.repo_id, content.category_slug, qualityScore, popularityScore, lifecycle, publishedAt, coverId, content.title_zh, content.tagline_zh, repo.language,
-        repo.stars, content.topics_json, freshnessBucket(publishedAt, now), now,
+        repo.stars, content.topics_json, freshnessBucket(publishedAt, now), growthScore, starDelta7d, stars7dAgo, publishedAt, now,
       ),
+    db
+      .prepare(
+        `UPDATE repositories SET candidate_status = 'recommended', evaluated_at = COALESCE(evaluated_at, ?),
+           eval_score = COALESCE(?, eval_score), eval_verdict = COALESCE(?, eval_verdict), next_eval_at = NULL, updated_at = ?
+         WHERE id = ?`,
+      )
+      .bind(now, score?.quality_score ?? null, score?.eligibility ?? null, now, content.repo_id),
     db.prepare('DELETE FROM search_fts WHERE repo_id = ?').bind(content.repo_id),
     db
       .prepare('INSERT INTO search_fts (repo_id, title_zh, tagline_zh, summary_zh, full_name, search_tokens) VALUES (?, ?, ?, ?, ?, ?)')
@@ -777,6 +853,7 @@ export async function rejectContent(db: Db, contentId: string, note: string | nu
     await db.batch([
       db.prepare('DELETE FROM feed_pool WHERE repo_id = ?').bind(content.repo_id),
       db.prepare('DELETE FROM search_fts WHERE repo_id = ?').bind(content.repo_id),
+      db.prepare("UPDATE repositories SET candidate_status = 'not_recommended', next_eval_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now + 7 * 86_400_000, now, content.repo_id),
     ]);
   }
   return { ok: true, repoId: content.repo_id };
@@ -789,7 +866,7 @@ export async function takedownRepository(db: Db, repoId: string, note = '运营�
     db.prepare("UPDATE project_contents SET status = 'rejected', reviewed_at = ?, updated_at = ?, review_note = COALESCE(review_note, ?) WHERE repo_id = ? AND status IN ('approved', 'draft')").bind(now, now, note, repoId),
     db.prepare('DELETE FROM feed_pool WHERE repo_id = ?').bind(repoId),
     db.prepare('DELETE FROM search_fts WHERE repo_id = ?').bind(repoId),
-    db.prepare('UPDATE repositories SET deleted_at = ?, updated_at = ? WHERE id = ?').bind(now, now, repoId),
+    db.prepare("UPDATE repositories SET deleted_at = ?, candidate_status = 'archived', next_eval_at = NULL, updated_at = ? WHERE id = ?").bind(now, now, repoId),
   ]);
   return { ok: true };
 }
@@ -1037,6 +1114,11 @@ export interface SourceRow {
   last_run_at: number | null;
   next_run_at: number | null;
   consecutive_failures: number;
+  total_runs: number;
+  total_discovered: number;
+  total_new_repos: number;
+  avg_yield: number;
+  last_error: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -1086,49 +1168,160 @@ export async function markSourceRun(db: Db, source: SourceRow, ok: boolean, now:
     .run();
 }
 
-export async function enqueueDiscoveryTasks(db: Db, now: number = nowMs(), sourceIds?: string[]): Promise<{ created: number; sources: number; tasks: { id: string; source_id: string }[] }> {
+export interface DiscoverySourceStatsPatch {
+  ok: boolean;
+  discovered: number;
+  newRepos: number;
+  apiCalls?: number;
+  errorMessage?: string | null;
+  now: number;
+}
+
+export async function finishDiscoverySourceRun(db: Db, sourceId: string, patch: DiscoverySourceStatsPatch): Promise<SourceRow | null> {
+  const source = await getSource(db, sourceId);
+  if (!source) return null;
+  const failures = patch.ok ? 0 : source.consecutive_failures + 1;
+  const runs = Number(source.total_runs ?? 0) + 1;
+  const yieldRate = patch.discovered > 0 ? patch.newRepos / patch.discovered : 0;
+  const previousAvg = Number(source.avg_yield ?? 0);
+  const avgYield = runs <= 1 ? yieldRate : (previousAvg * (runs - 1) + yieldRate) / runs;
+  const base = Math.max(30, Math.min(Number(source.interval_minutes ?? 1440), 10080));
+  let factor = 1;
+  if (!patch.ok) {
+    factor = Math.min(6, 1 + failures * 0.75);
+  } else if (yieldRate >= 0.25) {
+    factor = 0.75;
+  } else if (patch.discovered === 0 || patch.newRepos === 0) {
+    factor = 1.5;
+  }
+  const effectiveInterval = Math.max(30, Math.min(10080, Math.round(base * factor)));
+  const nextRunAt = patch.now + effectiveInterval * 60_000;
+  await db
+    .prepare(
+      `UPDATE discovery_sources
+       SET last_run_at = ?, next_run_at = ?, consecutive_failures = ?, total_runs = ?,
+           total_discovered = total_discovered + ?, total_new_repos = total_new_repos + ?,
+           avg_yield = ?, last_error = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      patch.now,
+      nextRunAt,
+      failures,
+      runs,
+      Math.max(0, Math.trunc(patch.discovered)),
+      Math.max(0, Math.trunc(patch.newRepos)),
+      Math.round(avgYield * 10000) / 10000,
+      patch.ok ? null : (patch.errorMessage ?? 'discovery_failed').slice(0, 300),
+      patch.now,
+      sourceId,
+    )
+    .run();
+  return getSource(db, sourceId);
+}
+
+export interface DiscoveryTaskOptions {
+  maxSources?: number;
+  maxTopics?: number;
+  maxBacklog?: number;
+}
+
+function retryOffsetMinutes(source: SourceRow, now: number): number {
+  const seed = [...source.id].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return 5 + ((Math.floor(now / 60_000) + seed) % Math.max(5, Math.min(30, source.interval_minutes || 30)));
+}
+
+export async function enqueueDiscoveryTasks(
+  db: Db,
+  now: number = nowMs(),
+  sourceIds?: string[],
+  options: DiscoveryTaskOptions = {},
+): Promise<{ created: number; sources: number; tasks: { id: string; source_id: string }[]; topics: number }> {
+  if (!sourceIds) {
+    const backlog = await db
+      .prepare("SELECT COUNT(*) AS n FROM collection_tasks WHERE status IN ('pending', 'running')")
+      .first<{ n: number }>();
+    const maxBacklog = Math.max(10, Math.trunc(options.maxBacklog ?? 60));
+    if (Number(backlog?.n ?? 0) >= maxBacklog) {
+      return { created: 0, sources: 0, tasks: [], topics: 0 };
+    }
+  }
   const due = await getDueSources(db, now);
-  const selected = sourceIds ? due.filter((source) => sourceIds.includes(source.id)) : due;
+  const selectedCandidates = sourceIds ? due.filter((source) => sourceIds.includes(source.id)) : due;
+  const maxSources = sourceIds ? selectedCandidates.length : Math.max(0, Math.min(Math.trunc(options.maxSources ?? 3), 50));
+  const selected = selectedCandidates.slice(0, maxSources);
   let created = 0;
+  let topicsQueued = 0;
   const tasks: { id: string; source_id: string }[] = [];
   for (const source of selected) {
     const params = parseJson<Record<string, unknown>>(source.params_json, {});
-    const bucket = discoverySourceBucket(source.id, now, source.interval_minutes);
-    if (source.source_type === 'TRENDING_PAGE') {
-      const result = await enqueueTask(
-        db,
-        { taskType: 'DISCOVER', targetType: 'source', targetKey: source.id, payload: { source_id: source.id, source_type: source.source_type, params }, priority: source.priority, idempotencyKey: discoverIdempotencyKey(source.id, 0, bucket) },
-        now,
-      );
-      if (result.enqueued) {
-        created++;
-        tasks.push({ id: result.id, source_id: source.id });
-      }
-      await markSourceRun(db, source, true, now);
+    const budget = Math.max(1, Number(source.hourly_budget ?? 4));
+    const usedLastHour = await db
+      .prepare("SELECT COUNT(*) AS n FROM collection_tasks WHERE task_type = 'DISCOVER' AND target_key = ? AND created_at >= ? AND created_at <= ?")
+      .bind(source.id, now - 3_600_000, now)
+      .first<{ n: number }>();
+    if (Number(usedLastHour?.n ?? 0) >= budget) {
+      await db
+        .prepare('UPDATE discovery_sources SET next_run_at = ?, updated_at = ? WHERE id = ?')
+        .bind(now + retryOffsetMinutes(source, now) * 60_000, now, source.id)
+        .run();
       continue;
     }
-    const maxPages = Math.max(1, Math.min(Number(params.max_pages ?? 1), 3));
-    for (let page = 0; page < maxPages; page++) {
+    const isPageRotating = source.source_type !== 'TRENDING_PAGE';
+    const maxPages = isPageRotating ? Math.max(1, Math.min(Number(params.max_pages ?? 1), 3)) : 1;
+    const page = isPageRotating && params.rotate !== false ? Number(source.total_runs ?? 0) % maxPages : 0;
+    const bucket = discoverySourceBucket(source.id, now, source.interval_minutes);
+    const result = await enqueueTask(
+      db,
+      {
+        taskType: 'DISCOVER',
+        targetType: 'source',
+        targetKey: source.id,
+        payload: { source_id: source.id, source_type: source.source_type, params: { ...params, page }, page, category_slug: source.category_slug },
+        priority: Math.max(1, Math.min(3, 4 - Math.floor(Number(source.priority ?? 4) / 2))),
+        idempotencyKey: discoverIdempotencyKey(source.id, page, bucket),
+      },
+      now,
+    );
+    if (result.enqueued) {
+      created++;
+      tasks.push({ id: result.id, source_id: source.id });
+    }
+    // Reserve the source immediately so repeated scheduler ticks never enqueue duplicates before completion.
+    await db
+      .prepare('UPDATE discovery_sources SET last_run_at = ?, next_run_at = ?, updated_at = ? WHERE id = ?')
+      .bind(now, now + source.interval_minutes * 60_000, now, source.id)
+      .run();
+  }
+  if (!sourceIds) {
+    const dueTopics = await getDueTopicScans(db, now, Math.max(0, Math.min(Math.trunc(options.maxTopics ?? 2), 10)));
+    for (const topic of dueTopics) {
+      const page = Number(topic.cursor_page ?? 0) % Math.max(1, Number(topic.max_pages ?? 1));
+      const bucket = discoverySourceBucket(`topic_${topic.topic}`, now, topic.interval_minutes);
       const result = await enqueueTask(
         db,
         {
           taskType: 'DISCOVER',
-          targetType: 'source',
-          targetKey: source.id,
-          payload: { source_id: source.id, source_type: source.source_type, params: { ...params, page }, category_slug: source.category_slug },
-          priority: source.priority,
-          idempotencyKey: discoverIdempotencyKey(source.id, page, bucket),
+          targetType: 'topic',
+          targetKey: `topic:${topic.topic}`,
+          payload: { source_id: `topic:${topic.topic}`, source_type: 'TOPIC_SCAN', topic: topic.topic, page, max_pages: topic.max_pages, category_slug: topic.category_slug },
+          priority: Math.max(1, Math.min(3, 4 - Math.floor(Number(topic.priority ?? 4) / 2))),
+          idempotencyKey: `topic:${topic.topic}:p${page}:${bucket}`,
         },
         now,
       );
       if (result.enqueued) {
         created++;
-        tasks.push({ id: result.id, source_id: source.id });
+        topicsQueued++;
+        tasks.push({ id: result.id, source_id: `topic:${topic.topic}` });
       }
+      await db
+        .prepare('UPDATE github_topics SET last_scanned_at = ?, next_scan_at = ?, updated_at = ? WHERE topic = ?')
+        .bind(now, now + topic.interval_minutes * 60_000, now, topic.topic)
+        .run();
     }
-    await markSourceRun(db, source, true, now);
   }
-  return { created, sources: selected.length, tasks };
+  return { created, sources: selected.length, tasks, topics: topicsQueued };
 }
 
 export async function enqueueManualRepo(db: Db, fullName: string, priority = 0, now: number = nowMs()): Promise<{ id: string; enqueued: boolean; owner: string; name: string }> {
@@ -1144,6 +1337,549 @@ export async function enqueueManualRepo(db: Db, fullName: string, priority = 0, 
     now,
   );
   return { ...result, owner, name };
+}
+
+// ---- Candidate pool, provenance & discovery observability ----
+
+export async function recordRepositoryDiscovery(
+  db: Db,
+  input: { repoId: string; sourceId: string; sourceType: string; runId?: string | null; now?: number; isNew?: boolean },
+): Promise<void> {
+  const now = input.now ?? nowMs();
+  const repo = await getRepositoryById(db, input.repoId);
+  if (!repo) return;
+  const nextStatus =
+    repo.candidate_status === 'discovered' || !repo.candidate_status
+      ? 'pending_eval'
+      : repo.candidate_status === 'recommended' || repo.candidate_status === 'qualified'
+        ? repo.candidate_status
+        : repo.candidate_status;
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO repository_discovery_sources (repo_id, source_id, source_type, first_seen_at, last_seen_at, seen_count, last_run_id)
+         VALUES (?, ?, ?, ?, ?, 1, ?)
+         ON CONFLICT(repo_id, source_id) DO UPDATE SET
+           source_type = excluded.source_type, last_seen_at = excluded.last_seen_at,
+           seen_count = repository_discovery_sources.seen_count + 1,
+           last_run_id = COALESCE(excluded.last_run_id, repository_discovery_sources.last_run_id)`,
+      )
+      .bind(input.repoId, input.sourceId, input.sourceType, now, now, input.runId ?? null),
+    db
+      .prepare(
+        `UPDATE repositories SET candidate_status = ?, discovery_count = discovery_count + 1,
+           last_discovered_at = ?, updated_at = ? WHERE id = ?`,
+      )
+      .bind(nextStatus, now, now, input.repoId),
+  ]);
+  void input.isNew;
+}
+
+export interface CandidateEvaluationPatch {
+  status: 'discovered' | 'pending_eval' | 'evaluating' | 'qualified' | 'recommended' | 'not_recommended' | 'recheck' | 'archived';
+  verdict?: string | null;
+  score?: number | null;
+  version?: string | null;
+  assessment?: Record<string, unknown> | null;
+  evaluatedAt?: number | null;
+  nextEvalAt?: number | null;
+  now?: number;
+}
+
+export async function setCandidateEvaluation(db: Db, repoId: string, patch: CandidateEvaluationPatch): Promise<void> {
+  const now = patch.now ?? nowMs();
+  await db
+    .prepare(
+      `UPDATE repositories SET candidate_status = ?, eval_verdict = COALESCE(?, eval_verdict), eval_score = COALESCE(?, eval_score),
+         eval_version = COALESCE(?, eval_version), eval_json = COALESCE(?, eval_json),
+         evaluated_at = COALESCE(?, evaluated_at), next_eval_at = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      patch.status,
+      patch.verdict ?? null,
+      patch.score ?? null,
+      patch.version ?? null,
+      patch.assessment ? JSON.stringify(patch.assessment) : null,
+      patch.evaluatedAt === undefined ? now : patch.evaluatedAt,
+      patch.nextEvalAt === undefined ? null : patch.nextEvalAt,
+      now,
+      repoId,
+    )
+    .run();
+}
+
+export async function markCandidateStatus(
+  db: Db,
+  repoId: string,
+  status: CandidateEvaluationPatch['status'],
+  now: number = nowMs(),
+  nextEvalAt: number | null = null,
+): Promise<void> {
+  await db
+    .prepare('UPDATE repositories SET candidate_status = ?, next_eval_at = ?, updated_at = ? WHERE id = ?')
+    .bind(status, nextEvalAt, now, repoId)
+    .run();
+}
+
+export async function startDiscoveryRun(
+  db: Db,
+  input: { id: string; sourceId: string; sourceType: string; query?: string | null; page?: number | null; now?: number; detail?: Record<string, unknown> },
+): Promise<void> {
+  const now = input.now ?? nowMs();
+  await db
+    .prepare(
+      `INSERT OR REPLACE INTO discovery_runs (id, source_id, source_type, started_at, status, query_text, page, detail_json)
+       VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
+    )
+    .bind(input.id, input.sourceId, input.sourceType, now, input.query ?? null, input.page ?? null, JSON.stringify(input.detail ?? {}))
+    .run();
+}
+
+export async function finishDiscoveryRun(
+  db: Db,
+  runId: string,
+  patch: {
+    status: 'succeeded' | 'failed' | 'limited' | 'skipped';
+    discovered?: number;
+    newRepos?: number;
+    duplicates?: number;
+    filtered?: number;
+    enqueued?: number;
+    apiCalls?: number;
+    errorCode?: string | null;
+    errorMessage?: string | null;
+    detail?: Record<string, unknown>;
+    now?: number;
+  },
+): Promise<void> {
+  const now = patch.now ?? nowMs();
+  const existing = await db.prepare('SELECT started_at, detail_json FROM discovery_runs WHERE id = ?').bind(runId).first<{ started_at: number; detail_json: string }>();
+  const startedAt = Number(existing?.started_at ?? now);
+  const previousDetail = parseJson<Record<string, unknown>>(existing?.detail_json ?? '{}', {});
+  const detail = { ...previousDetail, ...(patch.detail ?? {}) };
+  await db
+    .prepare(
+      `UPDATE discovery_runs SET status = ?, finished_at = ?, discovered = ?, new_repos = ?, duplicates = ?, filtered = ?, enqueued = ?,
+         api_calls = ?, error_code = ?, error_message = ?, duration_ms = ?, detail_json = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      patch.status,
+      now,
+      Math.max(0, Math.trunc(patch.discovered ?? 0)),
+      Math.max(0, Math.trunc(patch.newRepos ?? 0)),
+      Math.max(0, Math.trunc(patch.duplicates ?? 0)),
+      Math.max(0, Math.trunc(patch.filtered ?? 0)),
+      Math.max(0, Math.trunc(patch.enqueued ?? 0)),
+      Math.max(0, Math.trunc(patch.apiCalls ?? 0)),
+      patch.errorCode ?? null,
+      patch.errorMessage ? patch.errorMessage.slice(0, 500) : null,
+      Math.max(0, now - startedAt),
+      JSON.stringify(detail),
+      runId,
+    )
+    .run();
+}
+
+export interface TopicScanRow {
+  topic: string;
+  category_slug: string | null;
+  enabled: number;
+  priority: number;
+  cursor_page: number;
+  max_pages: number;
+  interval_minutes: number;
+  last_scanned_at: number | null;
+  next_scan_at: number | null;
+  scanned_count: number;
+  discovered_count: number;
+  new_repo_count: number;
+  consecutive_failures: number;
+  avg_yield: number;
+  source_origin: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export async function listTopicScans(db: Db): Promise<TopicScanRow[]> {
+  return (await db.prepare('SELECT * FROM github_topics ORDER BY priority ASC, topic ASC').all<TopicScanRow>()).results;
+}
+
+export async function getDueTopicScans(db: Db, now: number = nowMs(), limit = 2): Promise<TopicScanRow[]> {
+  return (
+    await db
+      .prepare('SELECT * FROM github_topics WHERE enabled = 1 AND (next_scan_at IS NULL OR next_scan_at <= ?) ORDER BY priority ASC, COALESCE(last_scanned_at, 0) ASC, topic ASC LIMIT ?')
+      .bind(now, Math.max(1, limit))
+      .all<TopicScanRow>()
+  ).results;
+}
+
+export async function finishTopicScanRun(
+  db: Db,
+  topic: string,
+  patch: { ok: boolean; discovered: number; newRepos: number; nextPage: number; errorMessage?: string | null; now?: number },
+): Promise<void> {
+  const now = patch.now ?? nowMs();
+  const row = await db.prepare('SELECT * FROM github_topics WHERE topic = ?').bind(topic).first<TopicScanRow>();
+  if (!row) return;
+  const failures = patch.ok ? 0 : Number(row.consecutive_failures ?? 0) + 1;
+  const scanned = Number(row.scanned_count ?? 0) + 1;
+  const yieldRate = patch.discovered > 0 ? patch.newRepos / patch.discovered : 0;
+  const avgYield = scanned <= 1 ? yieldRate : (Number(row.avg_yield ?? 0) * (scanned - 1) + yieldRate) / scanned;
+  const base = Math.max(360, Math.min(Number(row.interval_minutes ?? 4320), 10080));
+  const factor = !patch.ok ? Math.min(6, 1 + failures * 0.75) : yieldRate >= 0.2 ? 0.7 : patch.newRepos === 0 ? 1.4 : 1;
+  const interval = Math.max(360, Math.min(10080, Math.round(base * factor)));
+  await db
+    .prepare(
+      `UPDATE github_topics SET cursor_page = ?, last_scanned_at = ?, next_scan_at = ?, scanned_count = ?,
+         discovered_count = discovered_count + ?, new_repo_count = new_repo_count + ?,
+         consecutive_failures = ?, avg_yield = ?, interval_minutes = ?, updated_at = ?
+       WHERE topic = ?`,
+    )
+    .bind(
+      Math.max(0, Math.trunc(patch.nextPage)) % Math.max(1, Number(row.max_pages ?? 1)),
+      now,
+      now + interval * 60_000,
+      scanned,
+      Math.max(0, Math.trunc(patch.discovered)),
+      Math.max(0, Math.trunc(patch.newRepos)),
+      failures,
+      Math.round(avgYield * 10000) / 10000,
+      interval,
+      now,
+      topic,
+    )
+    .run();
+  void patch.errorMessage;
+}
+
+export async function addDynamicTopic(db: Db, topic: string, categorySlug: string | null, now: number = nowMs()): Promise<boolean> {
+  const normalized = topic.trim().toLowerCase().replace(/[^a-z0-9+#.-]+/g, '-').slice(0, 48);
+  if (!normalized || normalized.length < 2) return false;
+  const existing = await db.prepare('SELECT topic FROM github_topics WHERE topic = ?').bind(normalized).first();
+  if (existing) return false;
+  const result = await db
+    .prepare(
+      `INSERT OR IGNORE INTO github_topics (topic, category_slug, enabled, priority, cursor_page, max_pages, interval_minutes, next_scan_at, source_origin, created_at, updated_at)
+       VALUES (?, ?, 1, 20, 0, 1, 7200, ?, 'discovered', ?, ?)`,
+    )
+    .bind(normalized, categorySlug, now + 2 * 3_600_000, now, now)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+export async function recordGithubApiUsage(
+  db: Db,
+  input: { resource: string; bucket: string; status: number; now?: number },
+): Promise<void> {
+  const now = input.now ?? nowMs();
+  await db
+    .prepare(
+      `INSERT INTO github_api_usage_daily (day_key, resource, bucket, requests, errors, updated_at)
+       VALUES (?, ?, ?, 1, ?, ?)
+       ON CONFLICT(day_key, resource, bucket) DO UPDATE SET
+         requests = requests + 1, errors = errors + excluded.errors, updated_at = excluded.updated_at`,
+    )
+    .bind(dayKeyUtc(now), input.resource, input.bucket, input.status === 0 || input.status >= 400 ? 1 : 0, now)
+    .run();
+}
+
+export async function getGithubEtagCache(db: Db, cacheKey: string, now: number): Promise<{ etag: string; bodyJson: string } | null> {
+  const row = await db.prepare('SELECT etag, body_json, expires_at FROM github_etag_cache WHERE cache_key = ?').bind(cacheKey).first<{ etag: string; body_json: string; expires_at: number }>();
+  if (!row || Number(row.expires_at) <= now) return null;
+  return { etag: row.etag, bodyJson: row.body_json };
+}
+
+export async function putGithubEtagCache(db: Db, cacheKey: string, etag: string, bodyJson: string, ttlMs: number, now: number): Promise<void> {
+  await db
+    .prepare('INSERT OR REPLACE INTO github_etag_cache (cache_key, etag, body_json, expires_at, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(cacheKey, etag, bodyJson, now + Math.max(30_000, ttlMs), now)
+    .run();
+}
+
+export async function recordExposures(
+  db: Db,
+  userId: string,
+  items: { repo_id: string; slot?: string | null; position?: number | null; session_id?: string | null; shown_at?: number | null }[],
+  now: number = nowMs(),
+): Promise<void> {
+  if (items.length === 0) return;
+  const statements = items.slice(0, 50).map((item) =>
+    db
+      .prepare(
+        `INSERT INTO feed_exposures (user_id, repo_id, slot, position, session_id, day_key, shown_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        userId,
+        item.repo_id.slice(0, 80),
+        item.slot ? item.slot.slice(0, 32) : null,
+        item.position === null || item.position === undefined ? null : Math.max(0, Math.trunc(item.position)),
+        item.session_id ? item.session_id.slice(0, 64) : null,
+        dayKeyUtc(item.shown_at ?? now),
+        item.shown_at ?? now,
+      ),
+  );
+  await db.batch(statements);
+}
+
+export async function scheduleTrackedRefresh(
+  db: Db,
+  now: number = nowMs(),
+  limit = 24,
+): Promise<{ candidates: number; enqueued: number }> {
+  const rows = await db
+    .prepare(
+      `SELECT r.id AS repo_id FROM repositories r
+       LEFT JOIN feed_pool fp ON fp.repo_id = r.id
+       WHERE r.deleted_at IS NULL AND r.archived = 0
+         AND (fp.repo_id IS NOT NULL OR r.candidate_status IN ('recommended', 'qualified'))
+         AND (r.last_synced_at IS NULL OR r.last_synced_at <= ?)
+       ORDER BY CASE WHEN r.last_synced_at IS NULL THEN 0 ELSE r.last_synced_at END ASC
+       LIMIT ?`,
+    )
+    .bind(now - 6 * 3_600_000, Math.max(1, Math.min(limit, 100)))
+    .all<{ repo_id: string }>();
+  let enqueued = 0;
+  for (const row of rows.results) {
+    const result = await enqueueTask(
+      db,
+      {
+        taskType: 'REFRESH_TRACKED',
+        targetType: 'repo',
+        targetKey: row.repo_id,
+        payload: { repo_id: row.repo_id },
+        priority: 2,
+        idempotencyKey: `refresh:${row.repo_id}:${dayKeyUtc(now)}`,
+      },
+      now,
+    );
+    if (result.enqueued) enqueued++;
+  }
+  return { candidates: rows.results.length, enqueued };
+}
+
+export async function scheduleCandidateReevaluations(
+  db: Db,
+  now: number = nowMs(),
+  limit = 10,
+): Promise<{ candidates: number; enqueued: number }> {
+  const rows = await db
+    .prepare(
+      `SELECT id AS repo_id FROM repositories
+       WHERE deleted_at IS NULL AND candidate_status IN ('not_recommended', 'recheck')
+         AND (next_eval_at IS NULL AND evaluated_at IS NOT NULL AND evaluated_at <= ?
+              OR next_eval_at IS NOT NULL AND next_eval_at <= ?)
+       ORDER BY COALESCE(next_eval_at, evaluated_at) ASC
+       LIMIT ?`,
+    )
+    .bind(now - 14 * 86_400_000, now, Math.max(1, Math.min(limit, 50)))
+    .all<{ repo_id: string }>();
+  let enqueued = 0;
+  for (const row of rows.results) {
+    await db.prepare("UPDATE repositories SET candidate_status = 'recheck', updated_at = ? WHERE id = ?").bind(now, row.repo_id).run();
+    const result = await enqueueTask(
+      db,
+      {
+        taskType: 'FETCH_REPO',
+        targetType: 'repo',
+        targetKey: row.repo_id,
+        payload: { repo_id: row.repo_id, source: 'reevaluation', reevaluate: true },
+        priority: 2,
+        idempotencyKey: `reeval:${row.repo_id}:${dayKeyUtc(now)}`,
+      },
+      now,
+    );
+    if (result.enqueued) enqueued++;
+  }
+  return { candidates: rows.results.length, enqueued };
+}
+
+export async function schedulePendingEvaluations(
+  db: Db,
+  now: number = nowMs(),
+  limit = 10,
+): Promise<{ candidates: number; enqueued: number }> {
+  const rows = await db
+    .prepare(
+      `SELECT r.id AS repo_id FROM repositories r
+       WHERE r.deleted_at IS NULL AND r.candidate_status IN ('discovered', 'pending_eval') AND r.evaluated_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM collection_tasks ct
+           WHERE ct.task_type = 'FETCH_REPO' AND ct.target_key = r.id AND ct.status IN ('pending', 'running')
+         )
+       ORDER BY r.first_seen_at ASC LIMIT ?`,
+    )
+    .bind(Math.max(1, Math.min(limit, 50)))
+    .all<{ repo_id: string }>();
+  let enqueued = 0;
+  for (const row of rows.results) {
+    const open = await db
+      .prepare("SELECT id FROM collection_tasks WHERE task_type = 'FETCH_REPO' AND target_key = ? AND status IN ('pending', 'running') LIMIT 1")
+      .bind(row.repo_id)
+      .first<{ id: string }>();
+    if (open) continue;
+    const result = await enqueueTask(
+      db,
+      {
+        taskType: 'FETCH_REPO',
+        targetType: 'repo',
+        targetKey: row.repo_id,
+        payload: { repo_id: row.repo_id, source: 'pending_eval' },
+        priority: 3,
+        idempotencyKey: `pending:${row.repo_id}:${dayKeyUtc(now)}`,
+      },
+      now,
+    );
+    if (result.enqueued) enqueued++;
+  }
+  return { candidates: rows.results.length, enqueued };
+}
+
+export async function getDiscoveryStatus(db: Db, now: number = nowMs()): Promise<Record<string, unknown>> {
+  const sources = await listSources(db);
+  const topics = await listTopicScans(db);
+  const recentRuns = (
+    await db.prepare('SELECT * FROM discovery_runs ORDER BY started_at DESC LIMIT 30').all<Record<string, unknown>>()
+  ).results;
+  const candidateCounts = (
+    await db.prepare('SELECT candidate_status AS status, COUNT(*) AS n FROM repositories WHERE deleted_at IS NULL GROUP BY candidate_status').all<{ status: string; n: number }>()
+  ).results;
+  const apiUsage = (
+    await db.prepare('SELECT resource, bucket, SUM(requests) AS requests, SUM(errors) AS errors FROM github_api_usage_daily WHERE day_key = ? GROUP BY resource, bucket')
+      .bind(dayKeyUtc(now))
+      .all<Record<string, unknown>>()
+  ).results;
+  const quota = (await db.prepare('SELECT resource, remaining, limit_value, reset_at, blocked_until, updated_at FROM api_quota_state ORDER BY resource').all()).results;
+  const pendingEval = await db.prepare("SELECT COUNT(*) AS n FROM repositories WHERE deleted_at IS NULL AND candidate_status IN ('discovered', 'pending_eval', 'evaluating', 'recheck')").first<{ n: number }>();
+  const feedPool = await db.prepare('SELECT COUNT(*) AS n FROM feed_pool').first<{ n: number }>();
+  return {
+    generated_at: new Date(now).toISOString(),
+    sources: sources.map((source) => ({
+      id: source.id,
+      source_type: source.source_type,
+      category_slug: source.category_slug,
+      enabled: Boolean(source.enabled),
+      interval_minutes: source.interval_minutes,
+      priority: source.priority,
+      hourly_budget: source.hourly_budget,
+      last_run_at: source.last_run_at ? isoFromMs(source.last_run_at) : null,
+      next_run_at: source.next_run_at ? isoFromMs(source.next_run_at) : null,
+      consecutive_failures: source.consecutive_failures,
+      total_runs: source.total_runs,
+      total_discovered: source.total_discovered,
+      total_new_repos: source.total_new_repos,
+      avg_yield: source.avg_yield,
+      last_error: source.last_error,
+    })),
+    topics: topics.map((topic) => ({
+      topic: topic.topic,
+      category_slug: topic.category_slug,
+      enabled: Boolean(topic.enabled),
+      priority: topic.priority,
+      cursor_page: topic.cursor_page,
+      max_pages: topic.max_pages,
+      interval_minutes: topic.interval_minutes,
+      last_scanned_at: topic.last_scanned_at ? isoFromMs(topic.last_scanned_at) : null,
+      next_scan_at: topic.next_scan_at ? isoFromMs(topic.next_scan_at) : null,
+      scanned_count: topic.scanned_count,
+      discovered_count: topic.discovered_count,
+      new_repo_count: topic.new_repo_count,
+      consecutive_failures: topic.consecutive_failures,
+      avg_yield: topic.avg_yield,
+      source_origin: topic.source_origin,
+    })),
+    recent_runs: recentRuns,
+    candidate_counts: Object.fromEntries(candidateCounts.map((row) => [row.status, Number(row.n)])),
+    pending_eval_count: Number(pendingEval?.n ?? 0),
+    feed_pool_count: Number(feedPool?.n ?? 0),
+    api_usage_today: apiUsage,
+    quota,
+  };
+}
+
+export async function getRecommendationMetrics(db: Db, dayKey: string): Promise<Record<string, unknown>> {
+  const start = Date.parse(`${dayKey}T00:00:00.000Z`);
+  const end = start + 86_400_000;
+  const first = async <T>(sql: string, ...params: unknown[]): Promise<T | null> => db.prepare(sql).bind(...params).first<T>();
+  const exposures = await first<{ n: number }>('SELECT COUNT(*) AS n FROM feed_exposures WHERE shown_at >= ? AND shown_at < ?', start, end);
+  const uniqueExposed = await first<{ n: number }>('SELECT COUNT(DISTINCT repo_id) AS n FROM feed_exposures WHERE shown_at >= ? AND shown_at < ?', start, end);
+  const newExposed = await first<{ n: number }>(
+    `SELECT COUNT(DISTINCT e.repo_id) AS n FROM feed_exposures e
+     JOIN feed_pool fp ON fp.repo_id = e.repo_id
+     WHERE e.shown_at >= ? AND e.shown_at < ? AND fp.first_published_at >= ?`,
+    start, end, start - 14 * 86_400_000,
+  );
+  const clicks = await first<{ n: number }>("SELECT COUNT(*) AS n FROM user_interactions WHERE event_type IN ('open', 'read', 'github_click') AND created_at >= ? AND created_at < ?", start, end);
+  const bookmarks = await first<{ n: number }>("SELECT COUNT(*) AS n FROM user_interactions WHERE event_type = 'bookmark' AND created_at >= ? AND created_at < ?", start, end);
+  const likes = await first<{ n: number }>("SELECT COUNT(*) AS n FROM user_interactions WHERE event_type = 'like' AND created_at >= ? AND created_at < ?", start, end);
+  const hides = await first<{ n: number }>("SELECT COUNT(*) AS n FROM user_interactions WHERE event_type = 'hide' AND created_at >= ? AND created_at < ?", start, end);
+  const duplicateExposure = await first<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM (
+       SELECT user_id, repo_id, COUNT(*) AS c FROM feed_exposures
+       WHERE shown_at >= ? AND shown_at < ? GROUP BY user_id, repo_id HAVING c > 1
+     )`,
+    start, end,
+  );
+  const categoryShare = (
+    await db
+      .prepare(
+        `SELECT fp.category_slug AS category_slug, COUNT(*) AS exposures FROM feed_exposures e
+         JOIN feed_pool fp ON fp.repo_id = e.repo_id
+         WHERE e.shown_at >= ? AND e.shown_at < ? GROUP BY fp.category_slug ORDER BY exposures DESC`,
+      )
+      .bind(start, end)
+      .all<{ category_slug: string; exposures: number }>()
+  ).results;
+  const totalExposures = Number(exposures?.n ?? 0);
+  const discoveryRuns = await first<{ runs: number; succeeded: number; new_repos: number; discovered: number }>(
+    `SELECT COUNT(*) AS runs, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded,
+            COALESCE(SUM(new_repos), 0) AS new_repos, COALESCE(SUM(discovered), 0) AS discovered
+     FROM discovery_runs WHERE started_at >= ? AND started_at < ?`,
+    start, end,
+  );
+  const newRepos = await first<{ n: number }>('SELECT COUNT(*) AS n FROM repositories WHERE first_seen_at >= ? AND first_seen_at < ?', start, end);
+  const qualified = await first<{ n: number }>("SELECT COUNT(*) AS n FROM repositories WHERE evaluated_at >= ? AND evaluated_at < ? AND candidate_status IN ('qualified', 'recommended')", start, end);
+  const evaluated = await first<{ n: number }>("SELECT COUNT(*) AS n FROM repositories WHERE evaluated_at >= ? AND evaluated_at < ?", start, end);
+  const topSources = (
+    await db
+      .prepare(
+        `SELECT source_id, source_type, COUNT(*) AS runs, SUM(new_repos) AS new_repos, SUM(discovered) AS discovered, SUM(enqueued) AS enqueued
+         FROM discovery_runs WHERE started_at >= ? AND started_at < ?
+         GROUP BY source_id, source_type ORDER BY new_repos DESC, discovered DESC LIMIT 10`,
+      )
+      .bind(start, end)
+      .all<Record<string, unknown>>()
+  ).results;
+  return {
+    day_key: dayKey,
+    discovery: {
+      runs_today: Number(discoveryRuns?.runs ?? 0),
+      succeeded_today: Number(discoveryRuns?.succeeded ?? 0),
+      new_repos_today: Number(newRepos?.n ?? 0),
+      discovered_today: Number(discoveryRuns?.discovered ?? 0),
+      evaluated_today: Number(evaluated?.n ?? 0),
+      qualified_today: Number(qualified?.n ?? 0),
+      pass_rate: Number(evaluated?.n ?? 0) > 0 ? Math.round((Number(qualified?.n ?? 0) / Number(evaluated?.n ?? 0)) * 1000) / 1000 : null,
+      top_sources: topSources,
+    },
+    recommendation: {
+      exposures: totalExposures,
+      unique_exposed: Number(uniqueExposed?.n ?? 0),
+      repeat_exposure_rate: totalExposures > 0 ? Math.round((Number(duplicateExposure?.n ?? 0) / Math.max(1, Number(uniqueExposed?.n ?? 0))) * 1000) / 1000 : 0,
+      ctr: totalExposures > 0 ? Math.round((Number(clicks?.n ?? 0) / totalExposures) * 1000) / 1000 : 0,
+      bookmark_rate: totalExposures > 0 ? Math.round((Number(bookmarks?.n ?? 0) / totalExposures) * 1000) / 1000 : 0,
+      like_rate: totalExposures > 0 ? Math.round((Number(likes?.n ?? 0) / totalExposures) * 1000) / 1000 : 0,
+      hide_rate: totalExposures > 0 ? Math.round((Number(hides?.n ?? 0) / totalExposures) * 1000) / 1000 : 0,
+      new_project_exposure_ratio: Number(uniqueExposed?.n ?? 0) > 0 ? Math.round((Number(newExposed?.n ?? 0) / Number(uniqueExposed?.n ?? 0)) * 1000) / 1000 : 0,
+      category_share: categoryShare.map((row) => ({
+        category_slug: row.category_slug,
+        exposures: Number(row.exposures),
+        share: totalExposures > 0 ? Math.round((Number(row.exposures) / totalExposures) * 1000) / 1000 : 0,
+      })),
+    },
+  };
 }
 
 // ---- Metrics & cleanup ----
@@ -1170,6 +1906,21 @@ export async function getDailyMetrics(db: Db, dayKey: string): Promise<Record<st
   const drafts = await first<{ n: number }>("SELECT COUNT(*) AS n FROM project_contents WHERE status = 'draft'");
   const quota = (await db.prepare('SELECT resource, remaining, limit_value, reset_at, blocked_until, updated_at FROM api_quota_state ORDER BY resource').all()).results;
   const aiUsage = await getAiUsageDay(db, dayKey);
+  const candidates = await first<{ pending: number; qualified: number; recommended: number; rejected: number; archived: number }>(
+    `SELECT
+       SUM(CASE WHEN candidate_status IN ('discovered', 'pending_eval', 'evaluating', 'recheck') THEN 1 ELSE 0 END) AS pending,
+       SUM(CASE WHEN candidate_status = 'qualified' THEN 1 ELSE 0 END) AS qualified,
+       SUM(CASE WHEN candidate_status = 'recommended' THEN 1 ELSE 0 END) AS recommended,
+       SUM(CASE WHEN candidate_status = 'not_recommended' THEN 1 ELSE 0 END) AS rejected,
+       SUM(CASE WHEN candidate_status = 'archived' THEN 1 ELSE 0 END) AS archived
+     FROM repositories WHERE deleted_at IS NULL`,
+  );
+  const discovery = await first<{ runs: number; new_repos: number; discovered: number }>(
+    `SELECT COUNT(*) AS runs, COALESCE(SUM(new_repos), 0) AS new_repos, COALESCE(SUM(discovered), 0) AS discovered
+     FROM discovery_runs WHERE started_at >= ? AND started_at < ?`,
+    start,
+    end,
+  );
   return {
     day_key: dayKey,
     new_repositories: newRepos?.n ?? 0,
@@ -1178,6 +1929,16 @@ export async function getDailyMetrics(db: Db, dayKey: string): Promise<Record<st
     approved_content_total: approvedTotal?.n ?? 0,
     draft_queue: drafts?.n ?? 0,
     repositories_total: repos?.n ?? 0,
+    candidate_pool: {
+      pending_eval: Number(candidates?.pending ?? 0),
+      qualified: Number(candidates?.qualified ?? 0),
+      recommended: Number(candidates?.recommended ?? 0),
+      not_recommended: Number(candidates?.rejected ?? 0),
+      archived: Number(candidates?.archived ?? 0),
+    },
+    discovery_runs_today: Number(discovery?.runs ?? 0),
+    discovery_new_repos_today: Number(discovery?.new_repos ?? 0),
+    discovery_discovered_today: Number(discovery?.discovered ?? 0),
     tasks: { pending: tasks?.pending ?? 0, running: tasks?.running ?? 0, succeeded_today: tasks?.succeeded ?? 0, failed: tasks?.failed ?? 0, dead: tasks?.dead ?? 0 },
     ai_usage: aiUsage,
     quota,
@@ -1199,6 +1960,11 @@ export async function runCleanup(db: Db, now: number = nowMs()): Promise<Record<
     db.prepare('DELETE FROM github_search_items WHERE last_seen_at < ?').bind(now - 90 * 86_400_000),
     db.prepare("DELETE FROM readme_translations WHERE status = 'failed' AND updated_at < ?").bind(now - 14 * 86_400_000),
     db.prepare('DELETE FROM readme_translation_usage WHERE day_key < ?').bind(dayKeyUtc(now - 35 * 86_400_000)),
+    db.prepare('DELETE FROM discovery_runs WHERE started_at < ?').bind(now - 90 * 86_400_000),
+    db.prepare('DELETE FROM feed_exposures WHERE shown_at < ?').bind(now - 30 * 86_400_000),
+    db.prepare('DELETE FROM github_api_usage_daily WHERE day_key < ?').bind(dayKeyUtc(now - 60 * 86_400_000)),
+    db.prepare('DELETE FROM github_etag_cache WHERE expires_at < ?').bind(now),
+    db.prepare("DELETE FROM github_search_items WHERE last_seen_at < ?").bind(now - 90 * 86_400_000),
   ];
   const results = await db.batch(statements);
   const deleted = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);

@@ -132,10 +132,16 @@ export interface AiContentInput {
     default_branch: string;
   };
   readme_excerpt: string;
+  readme_headings?: string[];
   release_excerpt: string;
   files_summary: string[];
   image_notes: string[];
   category_hint: string;
+}
+
+export interface ContentHighlight {
+  name: string;
+  detail: string;
 }
 
 export interface AiContentOutput {
@@ -143,15 +149,13 @@ export interface AiContentOutput {
   tagline_zh: string;
   summary_zh: string;
   features: { name: string; detail: string }[];
-  highlights: string[];
+  highlights: ContentHighlight[];
   use_cases: string[];
   audience: string[];
   tech_stack: string[];
   category: string;
   topics: string[];
   reason_zh: string;
-  value_score: number;
-  presentation_score: number;
   value_evidence: string[];
   confidence: number;
 }

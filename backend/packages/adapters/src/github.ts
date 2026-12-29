@@ -16,6 +16,23 @@ export class GitHubError extends Error {
 
 export type GitHubResource = 'github_core' | 'github_search';
 
+export interface GitHubEtagEntry {
+  etag: string;
+  bodyJson: string;
+}
+
+export interface GitHubEtagStore {
+  get(key: string): Promise<GitHubEtagEntry | null>;
+  put(key: string, etag: string, bodyJson: string, ttlMs: number): Promise<void>;
+}
+
+export interface GitHubPublicEvent {
+  id: string;
+  type: string;
+  repo?: { id?: number; name?: string };
+  created_at?: string;
+}
+
 export interface GitHubClientOptions {
   token?: string | null;
   fetchImpl?: typeof fetch;
@@ -24,6 +41,9 @@ export interface GitHubClientOptions {
   webBase?: string;
   userAgent?: string;
   onQuota?: (resource: GitHubResource, headers: Headers, status: number) => Promise<void> | void;
+  onRequest?: (resource: GitHubResource, status: number, url: string) => Promise<void> | void;
+  etagStore?: GitHubEtagStore;
+  etagTtlMs?: number;
 }
 
 export interface ReadmePayload {
@@ -101,6 +121,10 @@ export class GitHubClient {
   readonly webBase: string;
   readonly userAgent: string;
   readonly onQuota: GitHubClientOptions['onQuota'];
+  readonly onRequest: GitHubClientOptions['onRequest'];
+  readonly etagStore: GitHubEtagStore | null;
+  readonly etagTtlMs: number;
+  requestCount = 0;
 
   constructor(options: GitHubClientOptions = {}) {
     this.token = options.token ?? null;
@@ -110,6 +134,9 @@ export class GitHubClient {
     this.webBase = options.webBase ?? 'https://github.com';
     this.userAgent = options.userAgent ?? 'GitNote/0.1 (+https://github.com/gitnote)';
     this.onQuota = options.onQuota;
+    this.onRequest = options.onRequest;
+    this.etagStore = options.etagStore ?? null;
+    this.etagTtlMs = options.etagTtlMs ?? 300_000;
   }
 
   private headers(accept: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -124,6 +151,7 @@ export class GitHubClient {
   }
 
   private async rawFetch(url: string, init: RequestInit & { resource?: GitHubResource; timeoutMs?: number } = {}): Promise<Response> {
+    this.requestCount++;
     const timeoutMs = init.timeoutMs ?? this.timeoutMs;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -131,8 +159,10 @@ export class GitHubClient {
     try {
       const response = await this.fetchImpl(url, { ...fetchInit, signal: controller.signal });
       if (init.resource && this.onQuota) await this.onQuota(init.resource, response.headers, response.status);
+      if (init.resource && this.onRequest) await this.onRequest(init.resource, response.status, url);
       return response;
     } catch (error) {
+      if (init.resource && this.onRequest) await this.onRequest(init.resource, 0, url);
       const message = error instanceof Error && error.name === 'AbortError' ? `GitHub request timed out after ${timeoutMs}ms` : `GitHub request failed: ${error instanceof Error ? error.message : String(error)}`;
       throw new GitHubError(message, 0, { rateLimited: false });
     } finally {
@@ -140,9 +170,35 @@ export class GitHubClient {
     }
   }
 
+  private etagEligible(url: string): boolean {
+    if (!this.etagStore) return false;
+    try {
+      const parsed = new URL(url);
+      return /^\/repos\/[^/]+\/[^/]+$/.test(parsed.pathname);
+    } catch {
+      return false;
+    }
+  }
+
   private async apiRequest<T>(path: string, resource: GitHubResource, options: { absolute?: boolean; accept?: string } = {}): Promise<{ data: T; headers: Headers; status: number }> {
     const url = options.absolute ? path : `${this.apiBase}${path}`;
-    const response = await this.rawFetch(url, { method: 'GET', headers: this.headers(options.accept ?? 'application/vnd.github+json'), resource });
+    let cached: GitHubEtagEntry | null = null;
+    if (resource === 'github_core' && this.etagEligible(url)) {
+      try {
+        cached = await this.etagStore!.get(url);
+      } catch {
+        cached = null;
+      }
+    }
+    const headers = this.headers(options.accept ?? 'application/vnd.github+json', cached ? { 'If-None-Match': cached.etag } : {});
+    const response = await this.rawFetch(url, { method: 'GET', headers, resource });
+    if (response.status === 304 && cached) {
+      try {
+        return { data: JSON.parse(cached.bodyJson) as T, headers: response.headers, status: 304 };
+      } catch {
+        // fall through and report as a normal HTTP error
+      }
+    }
     if (!response.ok) {
       const info = parseRateLimitHeaders(response.headers);
       const rateLimited = (response.status === 403 || response.status === 429) && (info.remaining === 0 || info.retryAfterSec !== null || response.status === 429);
@@ -157,7 +213,16 @@ export class GitHubClient {
       throw new GitHubError(`GitHub API ${response.status}${detail}`, rateLimited ? 429 : response.status, { rateLimited, retryAfterMs });
     }
     if (response.status === 204) return { data: null as T, headers: response.headers, status: 204 };
-    const data = (await response.json()) as T;
+    const text = await response.text();
+    const data = JSON.parse(text) as T;
+    const etag = response.headers.get('etag');
+    if (etag && resource === 'github_core' && this.etagEligible(url)) {
+      try {
+        await this.etagStore!.put(url, etag, text, this.etagTtlMs);
+      } catch {
+        // conditional cache is best-effort
+      }
+    }
     return { data, headers: response.headers, status: response.status };
   }
 
@@ -283,6 +348,23 @@ export class GitHubClient {
     });
     if (!response.ok) throw new GitHubError(`GitHub trending page ${response.status}`, response.status >= 500 ? 503 : response.status);
     return response.text();
+  }
+
+  async listPublicEvents(perPage = 30, page = 0): Promise<GitHubPublicEvent[]> {
+    const search = new URLSearchParams({ per_page: String(Math.max(1, Math.min(perPage, 100))), page: String(Math.max(0, page) + 1) });
+    const result = await this.apiRequest<GitHubPublicEvent[]>(`/events?${search.toString()}`, 'github_core');
+    return Array.isArray(result.data) ? result.data : [];
+  }
+
+  async listUserRepos(owner: string, perPage = 10): Promise<GitHubRepo[]> {
+    const search = new URLSearchParams({ per_page: String(Math.max(1, Math.min(perPage, 30))), sort: 'updated', direction: 'desc', type: 'owner' });
+    try {
+      const result = await this.apiRequest<GitHubRepo[]>(`/users/${encodeURIComponent(owner)}/repos?${search.toString()}`, 'github_core');
+      return Array.isArray(result.data) ? result.data : [];
+    } catch (error) {
+      if (error instanceof GitHubError && error.status === 404) return [];
+      throw error;
+    }
   }
 
   async getRepoOgImage(owner: string, name: string): Promise<string | null> {
