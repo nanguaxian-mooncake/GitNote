@@ -20,6 +20,7 @@ import {
   scheduleFeaturedHydration,
 } from '../../../packages/adapters/src/featured/sync.ts';
 import type { FeaturedProvider, FeaturedSyncOptions } from '../../../packages/adapters/src/featured/sync.ts';
+import { scheduleReadmeRevalidation } from '../../../packages/adapters/src/readme-revalidate.ts';
 
 interface Env extends EngineEnvConfig {
   DB: unknown;
@@ -34,6 +35,8 @@ interface Env extends EngineEnvConfig {
   FEATURED_EXPLAINER_DIRS_PER_RUN?: string;
   FEATURED_HYDRATE_DAILY_BUDGET?: string;
   FEATURED_HYDRATE_TASKS_PER_TICK?: string;
+  README_REVALIDATE_ENQUEUE_PER_TICK?: string;
+  README_REVALIDATE_TASKS_PER_TICK?: string;
 }
 
 function featuredOptions(env: Env): FeaturedSyncOptions {
@@ -95,7 +98,9 @@ async function runScheduled(cron: string, env: Env, now: number = Date.now()): P
     return { cron, maintenance, featured };
   }
   const paused = await isFeaturedHydrationPaused(db);
-  const queueOptions = paused ? { excludeTaskTypes: ['FEATURED_HYDRATE'] } : {};
+  const queueOptions = paused
+    ? { excludeTaskTypes: ['FEATURED_HYDRATE', 'README_REVALIDATE'] }
+    : { excludeTaskTypes: ['README_REVALIDATE'] };
   if (cron === '0 */6 * * *') {
     await ensureEngineSeed(db, now);
     const refresh = await runTrackedRefreshSchedule(db, now, 12);
@@ -120,8 +125,22 @@ async function runScheduled(cron: string, env: Env, now: number = Date.now()): P
   if (!paused && featuredLimit > 0) {
     featuredProcessed = await runEngineQueue(db, deps, featuredLimit, { includeTaskTypes: ['FEATURED_HYDRATE'] });
   }
+  let readmeScheduled: unknown = null;
+  let readmeProcessed: unknown = null;
+  try {
+    readmeScheduled = await scheduleReadmeRevalidation(db, now, {
+      limit: boundedIntEnv(env.README_REVALIDATE_ENQUEUE_PER_TICK, 2, 0, 20),
+    });
+    const readmeLimit = boundedIntEnv(env.README_REVALIDATE_TASKS_PER_TICK, 1, 0, 10);
+    if (readmeLimit > 0) {
+      readmeProcessed = await runEngineQueue(db, deps, readmeLimit, { includeTaskTypes: ['README_REVALIDATE'] });
+    }
+  } catch (error) {
+    readmeScheduled = { error: error instanceof Error ? error.message : String(error) };
+    console.log(`engine cron readme revalidate failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
   const processed = await runEngineQueue(db, deps, tasksPerTick(env), queueOptions);
-  return { cron, enqueued, featured_processed: featuredProcessed, processed };
+  return { cron, enqueued, featured_processed: featuredProcessed, readme_scheduled: readmeScheduled, readme_processed: readmeProcessed, processed };
 }
 
 export default {

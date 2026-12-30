@@ -282,35 +282,103 @@ export function isChineseReadme(markdown: string): boolean {
   return detectReadmeLanguage(markdown).language === 'zh';
 }
 
-const NATIVE_CHINESE_CANDIDATES = [
-  /^readme[._-]?zh(?:[-_.]?(?:cn|hans|hant|tw|hk|mo|sg|chinese))?\.(?:md|markdown|mdown|txt)$/i,
-  /^readme[._-]?(?:cn|hans|hant|chinese)\.(?:md|markdown|mdown|txt)$/i,
-  /^readme\.chinese\.(?:md|markdown)$/i,
-];
+const CHINESE_README_EXT = /\.(?:md|markdown|mdown|mkd|txt|rst)$/i;
+const NATIVE_CHINESE_NAME_TOKEN =
+  /(?:^|[._\-\s])(?:zh(?:[-_.]?(?:cn|tw|hk|mo|sg|hans|hant)){0,2}|cn|chs|cht|zho|chinese)(?=$|[._\-\s])|中文|简体|繁体|繁體|漢語|汉语/i;
+const NATIVE_CHINESE_DIR_SEGMENT =
+  /^(?:zh(?:[-_.]?(?:cn|tw|hk|mo|sg|hans|hant)){0,2}|cn|chs|cht|zho|chinese|中文|简体|繁体|繁體|漢語|汉语)$/i;
+const TRADITIONAL_CHINESE_RE = /(?:^|[._\-/\s])(?:zh[-_.]?(?:tw|hk|mo|hant)|cht|tw|hk|mo)(?=$|[._\-/\s])/i;
+const README_DISCOVERY_ROOTS = new Set([
+  'docs',
+  'doc',
+  'documents',
+  '.github',
+  'i18n',
+  'l10n',
+  'locale',
+  'locales',
+  'lang',
+  'languages',
+  'translation',
+  'translations',
+  'readme',
+  'readmes',
+  'support',
+]);
+const README_DISCOVERY_NESTED = new Set([
+  'readme',
+  'readmes',
+  'i18n',
+  'l10n',
+  'locale',
+  'locales',
+  'lang',
+  'languages',
+  'translation',
+  'translations',
+]);
+
+function normalizeReadmePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
 
 function isChineseReadmePath(path: string): boolean {
-  const fileName = path.toLowerCase().split('/').pop() ?? path.toLowerCase();
-  return NATIVE_CHINESE_CANDIDATES.some((pattern) => pattern.test(fileName));
+  const normalized = normalizeReadmePath(path).toLowerCase();
+  if (!normalized) return false;
+  const segments = normalized.split('/');
+  const fileName = segments[segments.length - 1] ?? normalized;
+  if (!/readme|说明|介绍|简介/i.test(fileName)) return false;
+  if (/\.[^./]+$/.test(fileName) && !CHINESE_README_EXT.test(fileName)) return false;
+  const stem = fileName.replace(CHINESE_README_EXT, '');
+  if (NATIVE_CHINESE_NAME_TOKEN.test(stem)) return true;
+  return segments.slice(0, -1).some((segment) => NATIVE_CHINESE_DIR_SEGMENT.test(segment));
+}
+
+function isAllowedChineseReadmeLocation(normalizedPath: string): boolean {
+  const parents = normalizedPath.split('/').slice(0, -1);
+  if (parents.length === 0) return true;
+  if (!README_DISCOVERY_ROOTS.has(parents[0]!)) return false;
+  return parents
+    .slice(1)
+    .every((segment) => README_DISCOVERY_ROOTS.has(segment) || README_DISCOVERY_NESTED.has(segment) || NATIVE_CHINESE_DIR_SEGMENT.test(segment));
+}
+
+function nativeChineseReadmeScore(path: string): number {
+  const lower = path.toLowerCase();
+  const segments = lower.split('/');
+  const fileName = segments[segments.length - 1] ?? lower;
+  const depth = segments.length - 1;
+  const traditional = TRADITIONAL_CHINESE_RE.test(lower) ? 1 : 0;
+  const hasRegion =
+    /(?:^|[._-])zh[-_.]?(?:cn|hans|hant|tw|hk|mo|sg)(?=$|[._-])|(?:^|[._-])(?:cn|chs|cht|hans|hant)(?=$|[._-])/i.test(fileName) ||
+    segments.slice(0, -1).some((segment) => /^(?:zh[-_.]?(?:cn|hans|hant|tw|hk|mo|sg)|cn|chs|cht|hans|hant)$/i.test(segment));
+  const noDot = fileName.includes('.') ? 0 : 2;
+  return depth * 10 + traditional * 3 + (hasRegion ? 0 : 1) + noDot;
+}
+
+/**
+ * Rank repository-provided Chinese README paths. Root-level localized files are preferred,
+ * followed by dedicated docs/i18n/locale directories; unrelated nested package docs are ignored.
+ */
+export function rankNativeChineseReadmePaths(paths: string[]): string[] {
+  const seen = new Set<string>();
+  const matches: { path: string; score: number; index: number }[] = [];
+  paths.forEach((rawPath, index) => {
+    const path = normalizeReadmePath(rawPath);
+    if (!path || path.length >= 160) return;
+    const lower = path.toLowerCase();
+    if (seen.has(lower)) return;
+    if (!isChineseReadmePath(lower) || !isAllowedChineseReadmeLocation(lower)) return;
+    seen.add(lower);
+    matches.push({ path, score: nativeChineseReadmeScore(lower), index });
+  });
+  matches.sort((a, b) => a.score - b.score || a.index - b.index);
+  return matches.map((entry) => entry.path);
 }
 
 /** Pick a native Chinese README path from repository file paths, preferring root-level files. */
 export function pickNativeChineseReadmePath(paths: string[]): string | null {
-  const normalized = paths
-    .map((path) => path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, ''))
-    .filter((path) => path.length > 0 && path.length < 160);
-  const matches: { path: string; score: number; index: number }[] = [];
-  normalized.forEach((path, index) => {
-    const lower = path.toLowerCase();
-    const fileName = lower.split('/').pop() ?? lower;
-    if (!isChineseReadmePath(lower)) return;
-    const depth = lower.split('/').length - 1;
-    const hasRegion = /zh[-_.]?(cn|hans|hant|tw|hk)/i.test(fileName) || /(?:^|[._-])(cn|hans|hant)(?:[._-]|$)/i.test(fileName);
-    const hasDot = fileName.includes('.');
-    const score = depth * 10 + (hasDot ? 0 : 2) + (hasRegion ? 0 : 1);
-    matches.push({ path, score, index });
-  });
-  matches.sort((a, b) => a.score - b.score || a.index - b.index);
-  return matches[0]?.path ?? null;
+  return rankNativeChineseReadmePaths(paths)[0] ?? null;
 }
 
 function normalizeLinkedReadmePath(
@@ -349,7 +417,7 @@ function normalizeLinkedReadmePath(
     }
   }
   target = target.split('#')[0]!.split('?')[0]!.trim().replace(/^\/+/, '');
-  if (!target || !/\.(?:md|markdown|mdown|txt)$/i.test(target)) return null;
+  if (!target || !/\.(?:md|markdown|mdown|mkd|txt|rst)$/i.test(target)) return null;
   const segments: string[] = [];
   for (const part of target.split('/')) {
     if (!part || part === '.') continue;
@@ -365,9 +433,18 @@ function normalizeLinkedReadmePath(
   return normalized;
 }
 
+function htmlAnchorLabel(innerHtml: string): string {
+  const text = innerHtml.replace(/<[^>]+>/g, ' ');
+  const attrs = [...innerHtml.matchAll(/<img\b[^>]*>/gi)]
+    .flatMap((tag) => [...tag[0].matchAll(/\b(?:alt|title)\s*=\s*["']([^"']*)["']/gi)].map((match) => match[1] ?? ''))
+    .join(' ');
+  return `${text} ${attrs}`;
+}
+
 /**
  * Find repository-relative Chinese README paths referenced from the primary README,
- * covering layouts such as `[中文](/support/readme/README_ZH.md)`.
+ * covering inline links, reference-style links, HTML anchors (including icon-only anchors
+ * whose Chinese label lives in alt/title), and localized docs/i18n directories.
  */
 export function extractChineseReadmeLinkPaths(
   markdown: string,
@@ -378,9 +455,10 @@ export function extractChineseReadmeLinkPaths(
   const push = (label: string, target: string): void => {
     const looksChineseLabel = /中文|简体|繁體|繁体|汉语|漢語|chinese/i.test(label);
     const stripped = target.split('#')[0]!.split('?')[0]!.trim();
-    const looksChineseTarget = isChineseReadmePath(stripped.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase());
-    if (!looksChineseLabel && !looksChineseTarget) return;
+    const directLooksChinese = isChineseReadmePath(stripped);
     const normalized = normalizeLinkedReadmePath(target, options);
+    const normalizedLooksChinese = normalized ? isChineseReadmePath(normalized) : false;
+    if (!looksChineseLabel && !directLooksChinese && !normalizedLooksChinese) return;
     if (!normalized || seen.has(normalized)) return;
     seen.add(normalized);
     found.push(normalized);
@@ -389,9 +467,26 @@ export function extractChineseReadmeLinkPaths(
   for (const match of markdown.matchAll(markdownLink)) {
     push(match[1] ?? '', match[2] ?? '');
   }
+  const refDefinitions = new Map<string, string>();
+  for (const match of markdown.matchAll(/^\s{0,3}\[([^\]\n]+)\]:\s*<?([^\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/gm)) {
+    refDefinitions.set(match[1]!.trim().toLowerCase(), match[2]!.trim());
+  }
+  const referenceLink = /\[([^\]\n]*)\]\[([^\]\n]*)\]/g;
+  for (const match of markdown.matchAll(referenceLink)) {
+    const label = match[1] ?? '';
+    const refId = (match[2] || match[1] || '').trim().toLowerCase();
+    const target = refDefinitions.get(refId);
+    if (target) push(label, target);
+  }
+  const shortcutReference = /(?<!!)\[([^\]\n]+)\](?![(\[:])/g;
+  for (const match of markdown.matchAll(shortcutReference)) {
+    const label = match[1] ?? '';
+    const target = refDefinitions.get(label.trim().toLowerCase());
+    if (target) push(label, target);
+  }
   const htmlLink = /<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   for (const match of markdown.matchAll(htmlLink)) {
-    push(match[2]?.replace(/<[^>]+>/g, ' ') ?? '', match[1] ?? '');
+    push(htmlAnchorLabel(match[2] ?? ''), match[1] ?? '');
   }
   return found;
 }

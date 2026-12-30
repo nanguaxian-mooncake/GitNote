@@ -57,6 +57,7 @@ import {
 import { candidateMetadataFromGitHub } from '../../engine-core/src/quality.ts';
 import { runDiscoveryHandler } from './discovery/registry.ts';
 import { hydrateFeaturedRepo } from './featured/sync.ts';
+import { hydrateRepositoryReadme } from './readme-hydrate.ts';
 import type { RepoInput, RepoRow, TaskRow } from './storage.ts';
 
 import { PipelineError } from './errors.ts';
@@ -945,6 +946,26 @@ async function handleFeaturedHydrate(db: Db, task: TaskRow, deps: EngineDeps, no
   }
 }
 
+async function handleReadmeRevalidate(db: Db, task: TaskRow, deps: EngineDeps, now: number): Promise<Record<string, unknown>> {
+  const payload = parseJson<Record<string, unknown>>(task.payload_json, {});
+  const fullName = typeof payload.full_name === 'string' && payload.full_name.trim() ? payload.full_name.trim() : task.target_key ?? '';
+  if (!fullName.includes('/')) throw new PipelineError('README_REVALIDATE 任务缺少 full_name', { retryable: false });
+  const repo = await getRepositoryByFullName(db, fullName);
+  if (!repo || repo.deleted_at) return { status: 'skipped', full_name: fullName, reason: 'repo_not_found' };
+  await assertGithubQuota(db, 'github_core', now);
+  try {
+    const refreshed = await hydrateRepositoryReadme(db, deps.github, repo, now);
+    return {
+      status: 'ok',
+      full_name: repo.full_name,
+      language: refreshed.readme_language,
+      native_zh_path: refreshed.readme_native_zh_path,
+    };
+  } catch (error) {
+    throw mapGithubError(error);
+  }
+}
+
 export async function runOneTask(db: Db, task: TaskRow, deps: EngineDeps): Promise<{ task_id: string; task_type: string; status: 'succeeded' | 'retry' | 'dead'; result?: Record<string, unknown>; error?: string }> {
   const now = (deps.now ?? nowMs)();
   try {
@@ -967,6 +988,9 @@ export async function runOneTask(db: Db, task: TaskRow, deps: EngineDeps): Promi
         break;
       case 'FEATURED_HYDRATE':
         result = await handleFeaturedHydrate(db, task, deps, now);
+        break;
+      case 'README_REVALIDATE':
+        result = await handleReadmeRevalidate(db, task, deps, now);
         break;
       case 'CLEANUP':
         result = await runCleanup(db, now);

@@ -20,6 +20,7 @@ import { applyInteractionSignals, buildHomeFeed, listRecommendedCards } from './
 import { loadReadmeDocuments } from './readme-documents.ts';
 import type { ReadmeDocumentClient } from './readme-documents.ts';
 import { fallbackReadmeLanguage, hydrateRepositoryReadme } from './readme-hydrate.ts';
+import { README_NATIVE_REVALIDATION_CUTOFF_MS } from './readme-revalidate.ts';
 import { getRepoFeaturedSources } from './featured-store.ts';
 
 import { ApiError } from './errors.ts';
@@ -556,6 +557,10 @@ export interface RepoReadmeOptions {
   github?: (GitHubFallbackClient & Partial<ReadmeDocumentClient>) | null;
 }
 
+const transientNativeCache = new Map<string, { expiresAt: number; native: { path: string | null; sha: string | null; markdown: string } | null }>();
+const TRANSIENT_NATIVE_TTL_MS = 5 * 60_000;
+const TRANSIENT_NATIVE_MAX_ENTRIES = 400;
+
 export async function getRepoReadme(
   db: Db,
   owner: string,
@@ -577,16 +582,51 @@ export async function getRepoReadme(
     }
   }
 
+  let transientNative: { path: string | null; sha: string | null; markdown: string } | null = null;
+  const staleForNativeDiscovery =
+    repo.readme_native_zh_path == null &&
+    !(repo.readme_native_zh_markdown && repo.readme_native_zh_markdown.trim()) &&
+    repo.readme_language !== 'zh' &&
+    (repo.readme_markdown_updated_at == null || repo.readme_markdown_updated_at < README_NATIVE_REVALIDATION_CUTOFF_MS);
+  if (githubDocClient && staleForNativeDiscovery) {
+    const cacheKey = repo.full_name_lower;
+    const cached = transientNativeCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      transientNative = cached.native;
+    } else {
+      try {
+        const docs = await loadReadmeDocuments(githubDocClient, repo.owner_login, repo.name, repo.default_branch);
+        const text = docs.nativeZh?.text?.trim() ? docs.nativeZh.text : null;
+        transientNative = text ? { path: docs.nativeZh?.path ?? null, sha: docs.nativeZh?.sha ?? null, markdown: text } : null;
+      } catch (error) {
+        console.warn('[readme] native discovery failed:', error instanceof Error ? error.message : String(error));
+        transientNative = null;
+      }
+      if (transientNativeCache.size >= TRANSIENT_NATIVE_MAX_ENTRIES) {
+        const oldest = transientNativeCache.keys().next().value;
+        if (oldest) transientNativeCache.delete(oldest);
+      }
+      transientNativeCache.set(cacheKey, { expiresAt: now + TRANSIENT_NATIVE_TTL_MS, native: transientNative });
+    }
+  }
+
   const originalMarkdown = repo.readme_markdown ?? '';
   const excerpt = repo.readme_excerpt ?? '';
   const hasRaw = originalMarkdown.trim().length > 0;
   const hasContent = hasRaw || excerpt.trim().length > 0;
   const sourceLanguage = repo.readme_language || fallbackReadmeLanguage(hasRaw ? originalMarkdown : excerpt);
-  const nativeZhMarkdown = repo.readme_native_zh_markdown && repo.readme_native_zh_markdown.trim() ? repo.readme_native_zh_markdown : null;
+  const storedNativeMarkdown = repo.readme_native_zh_markdown && repo.readme_native_zh_markdown.trim() ? repo.readme_native_zh_markdown : null;
+  const nativeZhMarkdown = storedNativeMarkdown ?? transientNative?.markdown ?? null;
+  const nativeZhPath = storedNativeMarkdown ? repo.readme_native_zh_path ?? repo.readme_path : transientNative?.path ?? repo.readme_path;
+  const nativeZhSha256 = storedNativeMarkdown
+    ? repo.readme_native_zh_sha256 ?? repo.readme_sha256
+    : transientNative
+      ? await sha256Hex(transientNative.sha || transientNative.markdown)
+      : repo.readme_sha256;
   const nativeChinese = nativeZhMarkdown
     ? {
-        path: repo.readme_native_zh_path ?? repo.readme_path,
-        sha256: repo.readme_native_zh_sha256 ?? repo.readme_sha256,
+        path: nativeZhPath,
+        sha256: nativeZhSha256,
         markdown: nativeZhMarkdown,
         language: 'zh',
       }

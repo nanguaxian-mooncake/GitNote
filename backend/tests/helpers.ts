@@ -207,6 +207,14 @@ export class MockGitHub {
     return [...paths].map((path) => ({ name: path.split('/').pop(), path, type: 'file' }));
   }
 
+  async listTree(owner: string, name: string): Promise<{ name?: string; path?: string; type?: string }[]> {
+    this.throwIfFailed('listTree');
+    const fixture = this.fixtures.get(`${owner}/${name}`.toLowerCase());
+    if (!fixture) return [];
+    const paths = new Set<string>([fixture.readmePath ?? 'README.md', ...Object.keys(fixture.files ?? {})]);
+    return [...paths].map((path) => ({ name: path.split('/').pop(), path, type: 'file' }));
+  }
+
   async getFile(owner: string, name: string, path: string): Promise<ReadmePayload | null> {
     this.throwIfFailed('getFile');
     const fixture = this.fixtures.get(`${owner}/${name}`.toLowerCase());

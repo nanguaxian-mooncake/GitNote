@@ -81,6 +81,11 @@ export interface GitHubContentEntry {
   type?: string;
 }
 
+export interface GitHubTreeEntry {
+  path?: string;
+  type?: string;
+}
+
 export interface GitHubReleaseAsset {
   name?: string;
   browser_download_url?: string;
@@ -260,7 +265,22 @@ export class GitHubClient {
       const result = await this.apiRequest<GitHubContentEntry[] | GitHubContentEntry>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents${search}`, 'github_core');
       return Array.isArray(result.data) ? result.data : [];
     } catch (error) {
-      if (error instanceof GitHubError && (error.status === 404 || error.status === 403)) return [];
+      if (error instanceof GitHubError && !error.rateLimited && (error.status === 404 || error.status === 403)) return [];
+      throw error;
+    }
+  }
+
+  async listTree(owner: string, name: string, ref?: string | null): Promise<GitHubTreeEntry[]> {
+    const encodedRef = (ref || 'main').split('/').map((part) => encodeURIComponent(part)).join('/');
+    try {
+      const result = await this.apiRequest<{ tree?: GitHubTreeEntry[] }>(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/git/trees/${encodedRef}?recursive=1`,
+        'github_core',
+      );
+      const entries = result.data?.tree;
+      return Array.isArray(entries) ? entries.filter((entry) => entry && (entry.type === 'blob' || !entry.type) && typeof entry.path === 'string') : [];
+    } catch (error) {
+      if (error instanceof GitHubError && !error.rateLimited && (error.status === 404 || error.status === 403 || error.status === 409)) return [];
       throw error;
     }
   }
@@ -272,7 +292,7 @@ export class GitHubClient {
       const result = await this.apiRequest<GitHubContentFile | null>(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodedPath}${search}`, 'github_core');
       return decodeContentFile(result.data);
     } catch (error) {
-      if (error instanceof GitHubError && (error.status === 404 || error.status === 403)) return null;
+      if (error instanceof GitHubError && !error.rateLimited && (error.status === 404 || error.status === 403)) return null;
       throw error;
     }
   }

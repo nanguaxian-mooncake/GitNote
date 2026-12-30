@@ -4,6 +4,7 @@ import { createApiHandler } from '../packages/adapters/src/http-app.ts';
 import { enqueueManualRepo, getRepositoryByFullName } from '../packages/adapters/src/storage.ts';
 import { processTasks } from '../packages/adapters/src/pipeline.ts';
 import { detectReadmeLanguage, extractChineseReadmeLinkPaths, pickNativeChineseReadmePath } from '../packages/engine-core/src/readme.ts';
+import { scheduleReadmeRevalidation } from '../packages/adapters/src/readme-revalidate.ts';
 import { FIXED_NOW, MockGitHub, makeDeps, makeRepo, setupDb } from './helpers.ts';
 
 const ENGLISH_README = `# Notely
@@ -269,4 +270,110 @@ test('README: prefers linked Simplified Chinese docs over stubs and Traditional 
   assert.equal(docs.primaryLanguage, 'en');
   assert.equal(docs.nativeZh?.path, 'docs/zh-CN/README.md');
   assert.ok(docs.nativeZh?.text.includes('这是简体中文版本'));
+});
+
+
+test('README: ranks localized root, docs, i18n and .github paths while excluding package docs', () => {
+  assert.equal(pickNativeChineseReadmePath(['README.md', 'README.zh-CN.md']), 'README.zh-CN.md');
+  assert.equal(pickNativeChineseReadmePath(['README.zh-Hant.md', 'README.zh-Hans.md']), 'README.zh-Hans.md');
+  assert.equal(pickNativeChineseReadmePath(['README_ZH.md', 'docs/README_ZH.md']), 'README_ZH.md');
+  assert.equal(pickNativeChineseReadmePath(['packages/mygo/README.zh-CN.md', 'i18n/README.zh-CN.md']), 'i18n/README.zh-CN.md');
+  assert.equal(pickNativeChineseReadmePath(['.github/readme/README.zh-CN.md', 'packages/mygo/README.zh-CN.md']), '.github/readme/README.zh-CN.md');
+  assert.equal(pickNativeChineseReadmePath(['docs/zh-CN/README.md', 'docs/design/README.zh-CN.md']), 'docs/zh-CN/README.md');
+  assert.equal(pickNativeChineseReadmePath(['Documentation/translations/zh_CN/admin-guide/README.rst']), null);
+  assert.equal(pickNativeChineseReadmePath(['README.rst', 'README_zh-CN.rst']), 'README_zh-CN.rst');
+  assert.equal(pickNativeChineseReadmePath(['README_zh-CN.mdx']), null);
+  assert.equal(pickNativeChineseReadmePath(['packages/nsgo/README.zh-CN.md']), null);
+});
+
+test('README: extracts reference links, icon-only HTML anchors and localized directory links', () => {
+  const reference = `${ENGLISH_README}\n\n[中文说明][zh]\n\n[zh]: docs/README.zh_CN.md\n`;
+  assert.deepEqual(
+    extractChineseReadmeLinkPaths(reference, { owner: 'acme', repo: 'notely' }),
+    ['docs/README.zh_CN.md'],
+  );
+  const htmlIcon = `${ENGLISH_README}\n\n<a href="docs/i18n/zh-CN/README.md"><img src="flag.svg" alt="中文 — 简体 (zh-CN)"></a>\n`;
+  assert.deepEqual(
+    extractChineseReadmeLinkPaths(htmlIcon, { owner: 'cheaper-inference', repo: 'OmniRoute' }),
+    ['docs/i18n/zh-CN/README.md'],
+  );
+  const localized = `${ENGLISH_README}\n\n[Chinese](docs/zh/README.md) · [繁體中文](docs/zh-TW/README.md)\n`;
+  assert.deepEqual(
+    extractChineseReadmeLinkPaths(localized, { owner: 'acme', repo: 'notely' }),
+    ['docs/zh/README.md', 'docs/zh-TW/README.md'],
+  );
+});
+
+test('README: discovers unlinked nested Chinese README from repository tree', async () => {
+  const { loadReadmeDocuments } = await import('../packages/adapters/src/readme-documents.ts');
+  const files: Record<string, string> = {
+    'README.md': ENGLISH_README,
+    'i18n/README.zh-CN.md': CHINESE_NATIVE_README,
+    'packages/mygo/README.zh-CN.md': CHINESE_NATIVE_README,
+  };
+  const github = {
+    async getReadme() {
+      return { path: 'README.md', sha: 'sha-en', text: files['README.md']!, bytes: 100 };
+    },
+    async listRootContents() {
+      return [{ path: 'README.md', type: 'file' }];
+    },
+    async listTree() {
+      return Object.keys(files).map((path) => ({ path, type: 'blob' }));
+    },
+    async getFile(_owner: string, _name: string, path: string) {
+      const text = files[path];
+      return text ? { path, sha: `sha-${path}`, text, bytes: 100 } : null;
+    },
+  };
+  const docs = await loadReadmeDocuments(github, 'DietrichGebert', 'ponytail', 'main');
+  assert.equal(docs.primaryLanguage, 'en');
+  assert.equal(docs.nativeZh?.path, 'i18n/README.zh-CN.md');
+
+  const packageOnly = {
+    ...github,
+    async listTree() {
+      return [{ path: 'README.md', type: 'blob' }, { path: 'packages/mygo/README.zh-CN.md', type: 'blob' }];
+    },
+  };
+  const noNative = await loadReadmeDocuments(packageOnly, 'kubai087', 'kubai-icons', 'main');
+  assert.equal(noNative.nativeZh, null);
+});
+
+test('README: revalidation task backfills nested native Chinese README for stale rows', async () => {
+  const { db, github } = await seedRepo('acme/revalidate', { id: 911 });
+  const fixture = github.fixtures.get('acme/revalidate')!;
+  fixture.files = { ...(fixture.files ?? {}), 'i18n/README.zh-CN.md': CHINESE_NATIVE_README };
+  const before = (await getRepositoryByFullName(db, 'acme/revalidate'))!;
+  assert.equal(before.readme_native_zh_path, null);
+  const scheduled = await scheduleReadmeRevalidation(db, FIXED_NOW, { limit: 5 });
+  assert.equal(scheduled.enqueued, 1);
+  const processed = await processTasks(db, makeDeps(github), { limit: 2, includeTaskTypes: ['README_REVALIDATE'] });
+  assert.equal(processed.succeeded, 1);
+  const refreshed = (await getRepositoryByFullName(db, 'acme/revalidate'))!;
+  assert.equal(refreshed.readme_native_zh_path, 'i18n/README.zh-CN.md');
+  assert.ok(refreshed.readme_native_zh_markdown?.includes('本地优先笔记应用'));
+  const task = await db.prepare("SELECT status, result_json FROM collection_tasks WHERE task_type = 'README_REVALIDATE'").first<{ status: string; result_json: string }>();
+  assert.equal(task?.status, 'succeeded');
+  assert.ok(task?.result_json.includes('i18n/README.zh-CN.md'));
+  const again = await scheduleReadmeRevalidation(db, FIXED_NOW, { limit: 5 });
+  assert.equal(again.candidates, 0);
+});
+
+
+test('README: stale row returns native Chinese via read-time discovery before backfill completes', async () => {
+  const { db, github } = await seedRepo('acme/native-transient', { id: 912 });
+  const fixture = github.fixtures.get('acme/native-transient')!;
+  fixture.files = { ...(fixture.files ?? {}), 'README.zh-CN.md': CHINESE_NATIVE_README };
+  const before = (await getRepositoryByFullName(db, 'acme/native-transient'))!;
+  assert.equal(before.readme_native_zh_path, null);
+  const handler = createApiHandler({ db, env: { APP_ENV: 'test', github, now: () => FIXED_NOW } });
+  const zh = await call(handler, '/v1/repos/acme/native-transient/readme?lang=zh');
+  assert.equal(zh.status, 200, zh.text);
+  assert.equal(zh.data.display.source, 'native_zh');
+  assert.equal(zh.data.native_chinese.path, 'README.zh-CN.md');
+  assert.ok(zh.data.display.markdown.includes('本地优先笔记应用'));
+  assert.equal(zh.data.translation.status, 'not_needed');
+  const after = (await getRepositoryByFullName(db, 'acme/native-transient'))!;
+  assert.equal(after.readme_native_zh_path, null, 'transient read does not depend on a D1 write');
 });
