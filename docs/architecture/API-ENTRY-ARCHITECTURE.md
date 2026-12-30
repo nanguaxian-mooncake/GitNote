@@ -328,6 +328,17 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 | 生产验证 | `/v1/app/version` 返回 0.4.1(8)、12,448,712 字节与正确 SHA-256；真机 Redmi K20 Pro 覆盖安装验证首页图片、AI 设置表单、浏览历史、README 图片，均正常显示 |
 | 已知事项 | 本次未创建 git commit/未推送代码，变更保留在工作区；Release tag 由发布 API 创建在远端 main 当前 HEAD；GitHub 仓库规范 URL 为 `nanguaxian-mooncake/GitNote`（旧路径 `wzhdgithub/GitNote` 自动重定向） |
 
+### 7.11 精选月刊与 0.5.0 发布记录（2026-12-30）
+
+| 项目 | 结果 |
+| --- | --- |
+| 版本与源码 | Android `0.5.0`（`versionCode=9`），源码提交 `5d11549`，tag `v0.5.0` 指向该提交；新增「精选月刊」频道（发现页入口、月度/每周热点/项目讲解、历史期数、详情页「精选来源收录」）与精选仓库水合控制 |
+| 生产迁移与 Cron | 远程 D1 已应用 `0010_featured_hellogithub.sql` 与 `0011_featured_hydrate_control.sql`；217 个来源记录、4585 条条目；生产真实 `scheduled` 触发完成三类 provider 同步，Engine Worker `48823b6d-6d38-44e4-a923-fb0beeff860a` / API Worker `217d610d-1aa2-46bf-9923-8094d194675d` |
+| Android 0.5.0 | `clean testDebugUnitTest assembleRelease` 通过（38 项单测）；APK 12,514,253 字节，SHA-256 `5c7428921f42dbe32e4bd6de347c80c67bedc9caf0954f42fa3e20912c6a1aa1`；证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43` 与 0.4.1 一致；DEX 仅含 `https://gitnote.pwapi.cn` |
+| GitHub Release | `v0.5.0`（id `503495265`，https://github.com/nanguaxian-mooncake/GitNote/releases/tag/v0.5.0），上传 `app-release.apk`（digest `sha256:5c7428921f42dbe32e4bd6de347c80c67bedc9caf0954f42fa3e20912c6a1aa1`）、`app-release.apk.sha256`（digest `sha256:6f7d27cf661d8ddfbada3ba8acd18cfcc2de6d61f55c52cc51e8097c6a1eca6b`）、`gitnote-update.json`（digest `sha256:1e76aac635e9361bd56993c84a9ca6fd202d75bc23f664a8ca2709ecc804d76a`） |
+| 生产验证 | `/v1/app/version` 返回 0.5.0(9)、12,514,253 字节与正确 SHA-256；`/v1/app/download?version_code=9` 完整下载 12,514,253 字节且与本地构建逐字节一致；Redmi K20 Pro 已覆盖升级 0.4.1(8) → 0.5.0(9)，首页与精选频道加载正常；精选频道全流程真机截图见 `docs/screenshots/featured/` |
+| 已知限制 | 精选仓库后台水合仍在按每日预算持续执行，未水合项目显示同步中占位；OPPO Find X8 未连接，尚未执行该机型真机验证 |
+
 ## 8. 中国网络测试记录（2026-12-28）
 
 > 仅记录实际执行的网络路径；未把海外结果当国内结果，未对未测试项作通过声明。测试时间约 2026-12-28 15:45–16:35（北京时间）。

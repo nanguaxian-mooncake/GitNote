@@ -1,7 +1,7 @@
 # GitNote Android（0.5.0）
 
 
-> 2026-12-30 0.5.0 发布：新增「精选月刊」独立频道（发现页入口，不新增底部 Tab、不混入首页推荐；支持全部/月刊/每周热点/项目讲解筛选、月刊历史期数、真实原文链接、项目卡片与详情页「精选来源收录」）；精选仓库资料按 GitHub 官方数据异步分批水合，未水合项目显示同步中占位，不伪造内容；支持水合暂停/恢复、失败指数退避与 Cron 调度。`clean testDebugUnitTest assembleRelease` 通过（38 项单测），APK 12,514,253 字节、SHA-256 `5c7428921f42dbe32e4bd6de347c80c67bedc9caf0954f42fa3e20912c6a1aa1`，证书 SHA-256 与 0.4.1 一致；已在 Redmi K20 Pro 覆盖升级 0.4.1(8) → 0.5.0(9) 并启动验证；真机精选功能交互与截图见下方验证记录与 `../docs/screenshots/featured/`。
+> 2026-12-30 0.5.0 发布：新增「精选月刊」独立频道（发现页入口，不新增底部 Tab、不混入首页推荐；支持全部/月刊/每周热点/项目讲解筛选、月刊历史期数、真实原文链接、项目卡片与详情页「精选来源收录」）；精选仓库资料按 GitHub 官方数据异步分批水合，未水合项目显示同步中占位，不伪造内容；支持水合暂停/恢复、失败指数退避与 Cron 调度。`clean testDebugUnitTest assembleRelease` 通过（38 项单测），APK 12,514,253 字节、SHA-256 `5c7428921f42dbe32e4bd6de347c80c67bedc9caf0954f42fa3e20912c6a1aa1`，证书 SHA-256 与 0.4.1 一致；已发布 GitHub Release `v0.5.0`（id `503495265`），生产 `/v1/app/version` 返回 0.5.0(9)，`/v1/app/download?version_code=9` 下载 12,514,253 字节且哈希一致；已在 Redmi K20 Pro 覆盖升级 0.4.1(8) → 0.5.0(9) 并启动验证首页与精选频道，真机精选交互与截图见下方验证记录与 `../docs/screenshots/featured/`。
 
 > 2026-12-30 精选月刊 Android 验证（0.4.1 versionCode 8 未改 UI）：在 Android 15 模拟器 `AccountingQuickEntryQa` 与 Redmi K20 Pro（Android 14 真机）连接生产 `https://gitnote.pwapi.cn` 验证发现页「精选月刊」入口、全部/月刊/每周热点/项目讲解筛选、月刊 128/129 期切换与「历史期数」Sheet、卡片信息、跳转详情（真实 GitHub 数据与「精选来源收录 HelloGitHub 第 129 期」）、长列表翻页滚动、返回保留筛选状态、骨架屏加载态、离线「网络不可用」错误态、恢复网络重试成功及未水合项目占位提示。真机截图保存在 `../docs/screenshots/featured/`（01~14）。本轮 `./gradlew testDebugUnitTest assembleRelease` 通过，APK 证书 SHA-256 保持 `5fce0090...`；OPPO Find X8 未连接，仍有待补真机验证。
 
