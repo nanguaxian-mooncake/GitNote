@@ -418,12 +418,16 @@ function mapContent(row: ContentRow): Record<string, unknown> {
 
 async function listCardsByIds(db: Db, repoIds: string[], now: number): Promise<FeedCard[]> {
   if (repoIds.length === 0) return [];
-  const placeholders = repoIds.map(() => '?').join(', ');
-  const rows = await db
-    .prepare(`SELECT ${CARD_SELECT}, r.language ${CARD_FROM} WHERE fp.repo_id IN (${placeholders})`)
-    .bind(...repoIds)
-    .all<CardRow & { language: string | null }>();
-  const byId = new Map(rows.results.map((row) => [row.repo_id, cardRowWithLanguage(row, now)]));
+  const byId = new Map<string, FeedCard>();
+  for (let start = 0; start < repoIds.length; start += 80) {
+    const chunk = repoIds.slice(start, start + 80);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const rows = await db
+      .prepare(`SELECT ${CARD_SELECT}, r.language ${CARD_FROM} WHERE fp.repo_id IN (${placeholders})`)
+      .bind(...chunk)
+      .all<CardRow & { language: string | null }>();
+    for (const row of rows.results) byId.set(row.repo_id, cardRowWithLanguage(row, now));
+  }
   return repoIds.map((id) => byId.get(id)).filter((card): card is FeedCard => Boolean(card));
 }
 

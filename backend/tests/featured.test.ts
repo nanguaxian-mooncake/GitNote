@@ -336,6 +336,11 @@ test('featured sync: imports history, dedupes repos across sources, hydrates wit
   assert.equal(detail.body!.data.full_name, 'acme/shared');
   assert.equal(detail.body!.data.stats.stars, 1234);
   assert.ok(detail.body!.data.content.title_zh.length > 0);
+  assert.equal(detail.body!.data.releases.length, 1, 'featured hydration persists GitHub releases');
+  assert.equal(detail.body!.data.releases[0].tag, 'v1.0.0');
+  assert.ok(detail.body!.data.images.length > 0, 'featured hydration persists validated images');
+  assert.equal(detail.body!.data.images[0].storage_mode, 'external');
+  assert.equal(detail.body!.data.stats.contributors_count, 32, 'featured hydration stores contributors');
   assert.equal(detail.body!.data.featured_sources.length, 3);
   assert.ok(detail.body!.data.featured_sources.some((item: any) => item.source_kind === 'monthly' && item.url === 'https://hellogithub.com/periodical/volume/2'));
   assert.ok(detail.body!.data.featured_sources.some((item: any) => item.source_kind === 'weekly_hot' && item.url === 'https://hellogithub.com/article/hot1'));
@@ -406,6 +411,51 @@ test('featured sync: imports history, dedupes repos across sources, hydrates wit
   const localSearch = await callApi(handler, '/v1/search?q=shared');
   assert.equal(localSearch.status, 200);
   assert.equal(localSearch.body!.data.items.length, 0);
+});
+
+test('featured feed: paginates collections with more than 100 resolved repository ids', async () => {
+  const db = await setupDb();
+  const contentSql = `INSERT INTO project_contents (id, repo_id, content_version, source_fingerprint, model_id, prompt_version, schema_version, status, title_zh, tagline_zh, summary_zh, features_json, highlights_json, use_cases_json, audience_json, tech_stack_json, category_slug, topics_json, reason_zh, evidence_json, confidence, generated_at, reviewed_at, created_at, updated_at)
+    VALUES (?, ?, 1, ?, 'rules-v1', 'rules-v1', 'v1', 'approved', ?, ?, ?, '[]', '[]', '[]', '[]', '[]', 'developer-tools', '[]', '', '[]', 0.8, ?, ?, ?, ?)`;
+  for (let issue = 1; issue <= 4; issue++) {
+    const collectionId = `hg:monthly:${issue}`;
+    await db
+      .prepare(
+        `INSERT INTO featured_collections (id, provider, source_kind, source_name, external_id, title, url, issue_number, published_at, entries_count, first_synced_at, last_synced_at)
+         VALUES (?, 'hellogithub_monthly', 'monthly', 'HelloGitHub 月刊', ?, ?, ?, ?, ?, 30, ?, ?)`,
+      )
+      .bind(collectionId, String(issue), `HelloGitHub 第 ${issue} 期`, `https://hellogithub.com/periodical/volume/${issue}`, issue, FIXED_NOW - issue * 1000, FIXED_NOW, FIXED_NOW)
+      .run();
+    for (let index = 0; index < 30; index++) {
+      const n = (issue - 1) * 30 + index;
+      const repoId = `repo_chunk_${n}`;
+      const fullName = `acme/chunk-${n}`;
+      await db
+        .prepare(
+          `INSERT INTO repositories (id, github_id, owner_login, name, full_name, full_name_lower, html_url, description, language, default_branch, stars, forks, source, first_seen_at, created_at, updated_at)
+           VALUES (?, ?, 'acme', ?, ?, ?, ?, '分页测试项目', 'TypeScript', 'main', 100, 10, 'hellogithub', ?, ?, ?)`,
+        )
+        .bind(repoId, 100000 + n, `chunk-${n}`, fullName, fullName, `https://github.com/${fullName}`, FIXED_NOW, FIXED_NOW, FIXED_NOW)
+        .run();
+      await db.prepare(contentSql).bind(`content_chunk_${n}`, repoId, `fp_${n}`, `分页项目 ${n}`, `简介 ${n}`, `摘要 ${n}`, FIXED_NOW, FIXED_NOW, FIXED_NOW, FIXED_NOW).run();
+      await db
+        .prepare(
+          `INSERT INTO featured_entries (collection_id, repo_id, repo_full_name, repo_full_name_lower, source_kind, source_name, position, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?, 'monthly', 'HelloGitHub 月刊', ?, ?, ?)`,
+        )
+        .bind(collectionId, repoId, fullName, fullName, index, FIXED_NOW, FIXED_NOW)
+        .run();
+    }
+  }
+  const handler = createApiHandler({ db });
+  const monthly = await callApi(handler, '/v1/featured/feed?source=monthly&limit=4&items_limit=30');
+  assert.equal(monthly.status, 200, JSON.stringify(monthly.body));
+  assert.equal(monthly.body!.data.collections.length, 4);
+  assert.equal(monthly.body!.data.collections[0].items.length, 30);
+  assert.equal(monthly.body!.data.collections[3].items.length, 30);
+  const all = await callApi(handler, '/v1/featured/feed?source=all&limit=20&items_limit=30');
+  assert.equal(all.status, 200, JSON.stringify(all.body));
+  assert.equal(all.body!.data.collections.length, 4);
 });
 
 test('featured sync: incremental checks, parse failures and backoff are recorded without marking success', async () => {
@@ -582,6 +632,37 @@ test('featured hydration: pause/resume, dead task retry, and accurate overview s
   assert.equal((overview.hydrate_control as any).paused, false);
   assert.ok(Number((overview.hydrate_tasks as any).dead ?? 0) >= 1);
   assert.ok(Number((overview.hydrate_failures as any)['GitHub API 429: rate limit'] ?? 0) >= 1);
+});
+
+test('featured hydration: internal batch endpoints enrich selected tasks only', async () => {
+  const db = await setupDb();
+  const github = makeGithub();
+  const fixture = defaultHelloFixture();
+  const { fetchImpl } = makeHelloFetch(fixture);
+  const sync = await syncFeaturedMonthly(db, { fetchImpl, token: 'test-token', maxVolumesPerRun: 10 }, FIXED_NOW);
+  assert.equal(sync.status, 'succeeded');
+  const deps = makeDeps(github, { now: () => FIXED_NOW });
+  const handler = createApiHandler({ db, env: { ENGINE_SECRET: 'internal-secret', engineDeps: deps, now: () => FIXED_NOW } });
+  const headers = { Authorization: 'Bearer internal-secret', 'Content-Type': 'application/json' };
+  const schedule = await callApi(handler, '/internal/featured/hydration/schedule', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ daily_budget: 300, enqueue_limit: 300 }),
+  });
+  assert.equal(schedule.status, 200);
+  assert.ok(schedule.body!.data.enqueued >= 4, 'schedule endpoint can enqueue a batch above the daily cron budget');
+  const run = await callApi(handler, '/internal/featured/hydration/run', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ limit: 2 }),
+  });
+  assert.equal(run.status, 200);
+  assert.equal(run.body!.data.processed, 2);
+  assert.equal(run.body!.data.succeeded, 2);
+  const releases = await db.prepare('SELECT COUNT(*) AS n FROM repository_releases').first<{ n: number }>();
+  assert.ok(Number(releases?.n ?? 0) >= 2, 'batch hydration populates releases');
+  const externalImages = await db.prepare("SELECT COUNT(*) AS n FROM project_images WHERE storage_mode = 'external' AND status = 'valid'").first<{ n: number }>();
+  assert.ok(Number(externalImages?.n ?? 0) >= 2, 'batch hydration populates images');
 });
 
 test('featured cron: engine worker scheduled handler runs sync and queues hydration tasks', async () => {

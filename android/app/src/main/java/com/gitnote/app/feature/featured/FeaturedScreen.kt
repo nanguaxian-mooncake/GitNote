@@ -114,7 +114,7 @@ fun FeaturedScreen(
         else -> MochiLoadMoreState.Idle
     }
 
-    Box(modifier = modifier.fillMaxSize().mochiSheetBackdrop(sheet)) {
+    Box(modifier = modifier.fillMaxSize().background(colors.background).mochiSheetBackdrop(sheet)) {
         MochiLazyCompactTitleScaffold(
             title = "精选月刊",
             modifier = Modifier.fillMaxSize(),

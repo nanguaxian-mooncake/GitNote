@@ -44,7 +44,9 @@ import { dayKeyUtc } from '../../domain/src/time.ts';
 import { publicAndroidUpdate, resolveAndroidUpdate } from './app-update.ts';
 import { fetchImageForProxy, ImageProxyError, validateImageProxyUrl } from './image-proxy.ts';
 import { getFeaturedFeed, listFeaturedCollections, listFeaturedMeta } from './featured-store.ts';
-import { featuredSyncOverview, setFeaturedHydrationPaused } from './featured/sync.ts';
+import { featuredSyncOverview, scheduleFeaturedHydration, setFeaturedHydrationPaused } from './featured/sync.ts';
+import { buildEngineDeps, runEngineQueue } from './engine.ts';
+import type { EngineDeps } from './pipeline.ts';
 import type { AppUpdateSource, ResolvedAndroidUpdate } from './app-update.ts';
 import {
   approveContent,
@@ -86,6 +88,7 @@ export interface ApiEnv {
   now?: () => number;
   github?: GitHubFallbackClient;
   imageFetch?: typeof fetch;
+  engineDeps?: EngineDeps;
 }
 
 export interface ApiHandlerOptions {
@@ -867,6 +870,29 @@ export function createApiHandler(options: ApiHandlerOptions): (request: Request)
           if (typeof body.paused !== 'boolean') throw new ApiError('INVALID_REQUEST', 'paused 必须为布尔值', 400);
           const state = await setFeaturedHydrationPaused(db, body.paused, now);
           return jsonResponse({ paused: state.paused, paused_at: state.paused_at, resumed_at: state.resumed_at, updated_at: state.updated_at }, {}, requestId, { cacheControl: 'no-store' });
+        }
+        if (path === '/internal/featured/hydration/schedule' && method === 'POST') {
+          const body = await readJsonBody(request);
+          const dailyBudget = Math.max(0, Math.min(Math.trunc(Number(body.daily_budget ?? 150) || 0), 10000));
+          const enqueueLimitRaw = body.enqueue_limit === undefined ? dailyBudget : Number(body.enqueue_limit);
+          const enqueueLimit = Math.max(1, Math.min(Math.trunc(Number.isFinite(enqueueLimitRaw) ? enqueueLimitRaw : dailyBudget), 10000));
+          try {
+            const result = await scheduleFeaturedHydration(db, now, { dailyBudget, enqueueLimit });
+            return jsonResponse(result, {}, requestId, { cacheControl: 'no-store' });
+          } catch (error) {
+            throw new ApiError('INTERNAL', `schedule hydration failed: ${error instanceof Error ? error.message : String(error)}`, 500);
+          }
+        }
+        if (path === '/internal/featured/hydration/run' && method === 'POST') {
+          const body = await readJsonBody(request);
+          const limit = Math.max(1, Math.min(Math.trunc(Number(body.limit ?? 1) || 1), 10));
+          const deps = env.engineDeps ?? buildEngineDeps(db, { GITHUB_TOKEN: env.GITHUB_TOKEN });
+          try {
+            const result = await runEngineQueue(db, deps, limit, { includeTaskTypes: ['FEATURED_HYDRATE'] });
+            return jsonResponse(result, {}, requestId, { cacheControl: 'no-store' });
+          } catch (error) {
+            throw new ApiError('INTERNAL', `featured hydration failed: ${error instanceof Error ? error.message : String(error)}`, 500);
+          }
         }
         if (path === '/internal/discovery/status' && method === 'GET') {
           return jsonResponse(await getDiscoveryStatus(db, now), {}, requestId, { cacheControl: 'no-store' });

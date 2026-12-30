@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GitNote" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/gitnote_background</item>
+        <item name="android:colorBackground">@color/gitnote_background</item>
+    </style>
+</resources>

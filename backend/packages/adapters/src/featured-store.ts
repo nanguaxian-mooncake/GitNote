@@ -272,43 +272,48 @@ function mapFeaturedEntryCard(row: EntryRow, collection: CollectionSummaryRow, s
   };
 }
 
+const IN_QUERY_CHUNK_SIZE = 80;
+
 async function loadSourcesForRepos(db: Db, repoIds: string[]): Promise<Map<string, FeaturedSourceRef[]>> {
   const map = new Map<string, FeaturedSourceRef[]>();
   if (repoIds.length === 0) return map;
-  const placeholders = repoIds.map(() => '?').join(',');
-  const rows = (await db
-    .prepare(
-      `SELECT fe.repo_id, fe.source_kind, fe.source_name, fe.source_category, fc.title, fc.url, fc.issue_number, fc.published_at
-       FROM featured_entries fe JOIN featured_collections fc ON fc.id = fe.collection_id
-       WHERE fe.repo_id IN (${placeholders})
-       ORDER BY COALESCE(fc.published_at, 0) DESC, fe.id DESC`,
-    )
-    .bind(...repoIds)
-    .all<{
-      repo_id: string;
-      source_kind: FeaturedKind;
-      source_name: string;
-      source_category: string | null;
-      title: string;
-      url: string;
-      issue_number: number | null;
-      published_at: number | null;
-    }>()).results;
-  for (const row of rows) {
-    if (!map.has(row.repo_id)) map.set(row.repo_id, []);
-    const list = map.get(row.repo_id)!;
-    const key = `${row.source_kind}|${row.url}`;
-    if (list.some((item) => `${item.source_kind}|${item.url}` === key)) continue;
-    if (list.length >= 8) continue;
-    list.push({
-      source_kind: row.source_kind,
-      source_name: row.source_name,
-      title: row.title,
-      url: row.url,
-      issue_number: row.issue_number === null ? null : Number(row.issue_number),
-      published_at: isoFromMs(row.published_at),
-      source_category: row.source_category,
-    });
+  for (let start = 0; start < repoIds.length; start += IN_QUERY_CHUNK_SIZE) {
+    const chunk = repoIds.slice(start, start + IN_QUERY_CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = (await db
+      .prepare(
+        `SELECT fe.repo_id, fe.source_kind, fe.source_name, fe.source_category, fc.title, fc.url, fc.issue_number, fc.published_at
+         FROM featured_entries fe JOIN featured_collections fc ON fc.id = fe.collection_id
+         WHERE fe.repo_id IN (${placeholders})
+         ORDER BY COALESCE(fc.published_at, 0) DESC, fe.id DESC`,
+      )
+      .bind(...chunk)
+      .all<{
+        repo_id: string;
+        source_kind: FeaturedKind;
+        source_name: string;
+        source_category: string | null;
+        title: string;
+        url: string;
+        issue_number: number | null;
+        published_at: number | null;
+      }>()).results;
+    for (const row of rows) {
+      if (!map.has(row.repo_id)) map.set(row.repo_id, []);
+      const list = map.get(row.repo_id)!;
+      const key = `${row.source_kind}|${row.url}`;
+      if (list.some((item) => `${item.source_kind}|${item.url}` === key)) continue;
+      if (list.length >= 8) continue;
+      list.push({
+        source_kind: row.source_kind,
+        source_name: row.source_name,
+        title: row.title,
+        url: row.url,
+        issue_number: row.issue_number === null ? null : Number(row.issue_number),
+        published_at: isoFromMs(row.published_at),
+        source_category: row.source_category,
+      });
+    }
   }
   return map;
 }

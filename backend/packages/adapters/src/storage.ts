@@ -965,18 +965,21 @@ export async function claimTask(
   db: Db,
   now: number = nowMs(),
   leaseMs: number = TASK_LEASE_MS,
-  options: { excludeTaskTypes?: string[] } = {},
+  options: { excludeTaskTypes?: string[]; includeTaskTypes?: string[] } = {},
 ): Promise<TaskRow | null> {
   const exclude = [...new Set((options.excludeTaskTypes ?? []).filter(Boolean))];
+  const include = [...new Set((options.includeTaskTypes ?? []).filter(Boolean))];
   const excludeSql = exclude.length > 0 ? `AND task_type NOT IN (${exclude.map(() => '?').join(',')})` : '';
+  const includeSql = include.length > 0 ? `AND task_type IN (${include.map(() => '?').join(',')})` : '';
   const params: unknown[] = [now + leaseMs, now, now];
   if (exclude.length > 0) params.push(...exclude);
+  if (include.length > 0) params.push(...include);
   const row = await db
     .prepare(
       `UPDATE collection_tasks
        SET status = 'running', attempts = attempts + 1, lease_until = ?, started_at = ?, finished_at = NULL
        WHERE id = (
-         SELECT id FROM collection_tasks WHERE status = 'pending' AND run_after <= ? ${excludeSql}
+         SELECT id FROM collection_tasks WHERE status = 'pending' AND run_after <= ? ${excludeSql} ${includeSql}
          ORDER BY priority DESC, run_after ASC, created_at ASC LIMIT 1
        ) AND status = 'pending'
        RETURNING *`,

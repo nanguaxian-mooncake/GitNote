@@ -10,7 +10,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
@@ -52,6 +54,8 @@ import ui.feice.mochi.navigation.MochiPageTransition
 import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
+import ui.feice.mochi.theme.MochiTheme
+import kotlinx.coroutines.delay
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 
 class MainActivity : ComponentActivity() {
@@ -133,9 +137,10 @@ private fun MainRoot(tabState: ui.feice.mochi.navigation.MochiTabScaffoldState) 
     LaunchedEffect(Unit) {
         updateVm.messages.collect { message -> toast.show(message) }
     }
+    val colors = MochiTheme.colorScheme
     ProvideMochiOverscroll {
         CompositionLocalProvider(LocalToastState provides toast) {
-            MochiNavHost(nav, modifier = Modifier.fillMaxSize()) { route ->
+            MochiNavHost(nav, modifier = Modifier.fillMaxSize().background(colors.background)) { route ->
                 when {
                     route.startsWith("repo/") -> {
                         val parts = route.split("/")
@@ -214,6 +219,13 @@ private fun HomeTabs(
     tabState: ui.feice.mochi.navigation.MochiTabScaffoldState,
 ) {
     val selectedTab = tabState.selectedIndex
+    var featuredOpening by remember { mutableStateOf(false) }
+    LaunchedEffect(featuredOpening) {
+        if (featuredOpening) {
+            delay(700)
+            featuredOpening = false
+        }
+    }
     val tabs = remember {
         persistentListOf(
             MochiTabItem(label = "首页", icon = { tint -> MochiLucideIcon("house", tint = tint) }),
@@ -243,7 +255,12 @@ private fun HomeTabs(
             )
             1 -> DiscoverScreen(
                 onOpenDetail = { card, _ -> openDetail(card) },
-                onOpenFeatured = { nav.push("featured") },
+                onOpenFeatured = {
+                    if (!featuredOpening) {
+                        featuredOpening = true
+                        nav.push("featured", MochiPageTransition.MochiDepthPush)
+                    }
+                },
             )
             2 -> BookmarksScreen(
                 isActive = selectedTab == 2,

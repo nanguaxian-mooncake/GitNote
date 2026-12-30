@@ -997,14 +997,17 @@ export async function runOneTask(db: Db, task: TaskRow, deps: EngineDeps): Promi
 export async function processTasks(
   db: Db,
   deps: EngineDeps,
-  options: { limit?: number; excludeTaskTypes?: string[] } = {},
+  options: { limit?: number; excludeTaskTypes?: string[]; includeTaskTypes?: string[] } = {},
 ): Promise<{ processed: number; succeeded: number; retry: number; dead: number; reaped: number; results: Awaited<ReturnType<typeof runOneTask>>[] }> {
   const limit = Math.max(1, Math.min(options.limit ?? 5, 50));
   const now = (deps.now ?? nowMs)();
   const reaped = await reapExpiredTasks(db, now);
   const results: Awaited<ReturnType<typeof runOneTask>>[] = [];
   for (let i = 0; i < limit; i++) {
-    const task = await claimTask(db, (deps.now ?? nowMs)(), undefined, { excludeTaskTypes: options.excludeTaskTypes });
+    const task = await claimTask(db, (deps.now ?? nowMs)(), undefined, {
+      excludeTaskTypes: options.excludeTaskTypes,
+      includeTaskTypes: options.includeTaskTypes,
+    });
     if (!task) break;
     results.push(await runOneTask(db, task, deps));
   }

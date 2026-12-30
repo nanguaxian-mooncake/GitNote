@@ -1,6 +1,6 @@
 import type { Db } from '../db.ts';
 import type { EngineDeps } from '../pipeline.ts';
-import type { GitHubRepo } from '../../../domain/src/types.ts';
+import type { GitHubRepo, ImageCandidate } from '../../../domain/src/types.ts';
 import { PROJECT_EXTRACTION_VERSION, extractProjectContent, parseReadmeSafe } from '../../../engine-core/src/index.ts';
 import { sha256Hex, ulid } from '../../../domain/src/id.ts';
 import { dayKeyUtc, isoFromMs } from '../../../domain/src/time.ts';
@@ -12,6 +12,8 @@ import {
   insertProjectContent,
   parseJson,
   repoInputFromGitHub,
+  replaceRepoImages,
+  replaceRepositoryReleases,
   updateRepositoryReadme,
   upsertRepository,
   upsertRepositoryTopics,
@@ -690,6 +692,11 @@ export interface FeaturedHydrateResult {
   content_id?: string | null;
   content_created?: boolean;
   readme_fetched?: boolean;
+  hydrated_version?: number;
+  releases_count?: number;
+  images_count?: number;
+  images_generated?: boolean;
+  contributors_count?: number;
   reason?: string;
 }
 
@@ -738,47 +745,50 @@ export async function hydrateFeaturedRepo(
   let contentId: string | null = approved?.id ?? null;
   let contentCreated = false;
   let readmeFetched = false;
+  let readmeMarkdown = '';
+  let readmeLanguage: string | null = null;
+  let readmePath: string | null = null;
+  let nativeZhMarkdown: string | null = null;
+  let nativeZhPath: string | null = null;
+  const resolvedOwner = detail.owner?.login ?? owner;
+  const resolvedName = detail.name ?? name;
+  const defaultBranch = detail.default_branch ?? 'main';
+  if (!options.light) {
+    try {
+      const docs = await loadReadmeDocuments(deps.github as unknown as Parameters<typeof loadReadmeDocuments>[0], resolvedOwner, resolvedName, defaultBranch);
+      readmeMarkdown = docs.primary?.text ?? '';
+      readmeLanguage = docs.primaryLanguage ?? null;
+      readmePath = docs.primary?.path ?? null;
+      nativeZhMarkdown = docs.nativeZh?.text ?? null;
+      nativeZhPath = docs.nativeZh?.path ?? null;
+      readmeFetched = readmeMarkdown.length > 0 || Boolean(nativeZhMarkdown);
+    } catch (error) {
+      if (error instanceof GitHubError && (error.rateLimited || error.status === 0 || error.status === 408 || error.status >= 500)) throw error;
+      options.log?.(`featured hydrate readme failed for ${detail.full_name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  const parsedReadme = parseReadmeSafe(readmeMarkdown, { owner: resolvedOwner, repo: resolvedName, branch: defaultBranch });
+  if (readmeFetched) {
+    await updateRepositoryReadme(
+      db,
+      repoId,
+      {
+        sha256: await sha256Hex(readmeMarkdown || nativeZhMarkdown || ''),
+        excerpt: parsedReadme.excerpt,
+        path: readmePath,
+        bytes: parsedReadme.bytes,
+        markdown: readmeMarkdown,
+        language: readmeLanguage,
+        nativeZhPath,
+        nativeZhMarkdown,
+        nativeZhSha256: nativeZhMarkdown ? await sha256Hex(nativeZhMarkdown) : null,
+        markdownUpdatedAt: now,
+      },
+      now,
+    );
+  }
   if (!approved) {
     const topics = [...new Set((detail.topics ?? []).map((topic) => String(topic).toLowerCase()).filter(Boolean))];
-    let readmeMarkdown = '';
-    let readmeLanguage: string | null = null;
-    let readmePath: string | null = null;
-    let nativeZhMarkdown: string | null = null;
-    let nativeZhPath: string | null = null;
-    if (!options.light) {
-      try {
-        const docs = await loadReadmeDocuments(deps.github as unknown as Parameters<typeof loadReadmeDocuments>[0], detail.owner?.login ?? owner, detail.name ?? name, detail.default_branch ?? 'main');
-        readmeMarkdown = docs.primary?.text ?? '';
-        readmeLanguage = docs.primaryLanguage ?? null;
-        readmePath = docs.primary?.path ?? null;
-        nativeZhMarkdown = docs.nativeZh?.text ?? null;
-        nativeZhPath = docs.nativeZh?.path ?? null;
-        readmeFetched = readmeMarkdown.length > 0 || Boolean(nativeZhMarkdown);
-      } catch (error) {
-        if (error instanceof GitHubError && (error.rateLimited || error.status === 0 || error.status === 408 || error.status >= 500)) throw error;
-        options.log?.(`featured hydrate readme failed for ${detail.full_name}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    const parsedReadme = parseReadmeSafe(readmeMarkdown, { owner: detail.owner?.login ?? owner, repo: detail.name ?? name, branch: detail.default_branch ?? 'main' });
-    if (readmeFetched) {
-      await updateRepositoryReadme(
-        db,
-        repoId,
-        {
-          sha256: await sha256Hex(readmeMarkdown || nativeZhMarkdown || ''),
-          excerpt: parsedReadme.excerpt,
-          path: readmePath,
-          bytes: parsedReadme.bytes,
-          markdown: readmeMarkdown,
-          language: readmeLanguage,
-          nativeZhPath,
-          nativeZhMarkdown,
-          nativeZhSha256: nativeZhMarkdown ? await sha256Hex(nativeZhMarkdown) : null,
-          markdownUpdatedAt: now,
-        },
-        now,
-      );
-    }
     const extracted = extractProjectContent({
       repo: {
         full_name: detail.full_name,
@@ -786,7 +796,7 @@ export async function hydrateFeaturedRepo(
         homepage: detail.homepage ?? null,
         language: detail.language ?? null,
         topics,
-        default_branch: detail.default_branch ?? 'main',
+        default_branch: defaultBranch,
       },
       readmeMarkdown,
       readmePath,
@@ -839,6 +849,77 @@ export async function hydrateFeaturedRepo(
     .bind(repoId, requestedLower, canonicalLower)
     .run();
 
+  let releaseList: Awaited<ReturnType<typeof deps.github.getReleases>>;
+  try {
+    releaseList = await deps.github.getReleases(resolvedOwner, resolvedName);
+  } catch (error) {
+    if (error instanceof GitHubError && !error.rateLimited && (error.status === 403 || error.status === 404 || error.status === 204 || error.status === 410)) releaseList = [];
+    else throw error;
+  }
+  const releasesResult = await replaceRepositoryReleases(db, repoId, releaseList, now);
+
+  let contributors: Awaited<ReturnType<typeof deps.github.getContributors>>;
+  try {
+    contributors = await deps.github.getContributors(resolvedOwner, resolvedName);
+  } catch (error) {
+    if (error instanceof GitHubError && !error.rateLimited && (error.status === 403 || error.status === 404 || error.status === 204 || error.status === 410)) {
+      contributors = { count: 0, top: [] };
+    } else {
+      throw error;
+    }
+  }
+  await db
+    .prepare('UPDATE repositories SET contributors_count = ?, top_contributors_json = ?, updated_at = ? WHERE id = ?')
+    .bind(contributors.count, JSON.stringify(contributors.top), now, repoId)
+    .run();
+
+  const maxImages = Math.max(1, Number(deps.config?.maxImagesPerRepo ?? 5) || 5);
+  const candidates: ImageCandidate[] = [...parsedReadme.images];
+  const ogUrl = await deps.github.getRepoOgImage(resolvedOwner, resolvedName);
+  if (ogUrl && !candidates.some((candidate) => candidate.url === ogUrl)) {
+    let host = '';
+    try {
+      host = new URL(ogUrl).hostname;
+    } catch {
+      host = 'opengraph.githubassets.com';
+    }
+    candidates.push({ url: ogUrl, source_page: 'github_og', priority: 50, kind: 'banner', host });
+  }
+  candidates.sort((a, b) => a.priority - b.priority);
+  const validate = deps.imageValidator ?? ((url: string) => deps.github.probeImage(url));
+  const uniqueCandidates: ImageCandidate[] = [];
+  const seenUrls = new Set<string>();
+  for (const candidate of candidates) {
+    if (seenUrls.has(candidate.url)) continue;
+    seenUrls.add(candidate.url);
+    uniqueCandidates.push(candidate);
+    if (uniqueCandidates.length >= maxImages + 3) break;
+  }
+  const probeResults = await Promise.all(
+    uniqueCandidates.map(async (candidate) => {
+      try {
+        const probe = await validate(candidate.url);
+        return probe.ok ? candidate : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const validCandidates: ImageCandidate[] = probeResults.filter((candidate): candidate is ImageCandidate => candidate !== null).slice(0, maxImages);
+  let imagesCount = 0;
+  let imagesGenerated = false;
+  const existingImages = await db
+    .prepare("SELECT COUNT(*) AS n FROM project_images WHERE repo_id = ? AND status = 'valid' AND storage_mode != 'generated'")
+    .bind(repoId)
+    .first<{ n: number }>();
+  if (validCandidates.length > 0 || Number(existingImages?.n ?? 0) === 0) {
+    const imageResult = await replaceRepoImages(db, repoId, validCandidates, { licenseSpdx: detail.license?.spdx_id ?? null }, now);
+    imagesCount = imageResult.count;
+    imagesGenerated = imageResult.generated;
+  } else {
+    imagesCount = Number(existingImages?.n ?? 0);
+  }
+
   return {
     status: 'hydrated',
     repo_id: repoId,
@@ -847,6 +928,11 @@ export async function hydrateFeaturedRepo(
     content_id: contentId,
     content_created: contentCreated,
     readme_fetched: readmeFetched,
+    hydrated_version: 2,
+    releases_count: releasesResult.count,
+    images_count: imagesCount,
+    images_generated: imagesGenerated,
+    contributors_count: contributors.count,
   };
 }
 
@@ -920,9 +1006,11 @@ export async function scheduleFeaturedHydration(
   if (budget === 0 || usedToday >= budget) return { candidates: 0, enqueued: 0, budget, usedToday, paused: false };
   const remaining = Math.min(budget - usedToday, Math.max(1, Math.trunc(options.enqueueLimit ?? budget)));
   const retryCutoff = now - DAY_MS;
-  const candidates = (await db
+  const pendingRows = (await db
     .prepare(
-      `SELECT fe.repo_full_name_lower AS lower, MAX(fe.repo_full_name) AS name
+      `SELECT fe.repo_full_name_lower AS lower, MAX(fe.repo_full_name) AS name,
+              MIN(CASE WHEN fe.source_kind IN ('weekly_hot', 'explainer') THEN 0 ELSE 1 END) AS kind_rank,
+              MAX(COALESCE(fc.published_at, 0)) AS latest_at
        FROM featured_entries fe
        JOIN featured_collections fc ON fc.id = fe.collection_id
        WHERE fe.repo_id IS NULL
@@ -935,11 +1023,43 @@ export async function scheduleFeaturedHydration(
              )
          )
        GROUP BY fe.repo_full_name_lower
-       ORDER BY MAX(COALESCE(fc.published_at, 0)) DESC, MAX(COALESCE(fc.issue_number, 0)) DESC, fe.repo_full_name_lower ASC
+       ORDER BY kind_rank ASC, latest_at DESC, MAX(COALESCE(fc.issue_number, 0)) DESC, fe.repo_full_name_lower ASC
        LIMIT ?`,
     )
     .bind(retryCutoff, remaining)
-    .all<{ lower: string; name: string }>()).results;
+    .all<{ lower: string; name: string; kind_rank: number; latest_at: number }>()).results;
+  const enrichRows = (await db
+    .prepare(
+      `SELECT fe.repo_full_name_lower AS lower, MAX(fe.repo_full_name) AS name,
+              MIN(CASE WHEN fe.source_kind IN ('weekly_hot', 'explainer') THEN 0 ELSE 1 END) AS kind_rank,
+              MAX(COALESCE(fc.published_at, 0)) AS latest_at
+       FROM featured_entries fe
+       JOIN featured_collections fc ON fc.id = fe.collection_id
+       WHERE fe.repo_id IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM collection_tasks ct
+           WHERE ct.task_type = 'FEATURED_HYDRATE' AND ct.target_key = fe.repo_full_name_lower
+             AND (
+               ct.status IN ('pending', 'running')
+               OR (ct.status = 'succeeded' AND COALESCE(json_extract(ct.result_json, '$.hydrated_version'), 0) >= 2)
+               OR (ct.status = 'dead' AND COALESCE(ct.finished_at, ct.created_at) >= ?)
+             )
+         )
+       GROUP BY fe.repo_full_name_lower
+       ORDER BY kind_rank ASC, latest_at DESC, MAX(COALESCE(fc.issue_number, 0)) DESC, fe.repo_full_name_lower ASC
+       LIMIT ?`,
+    )
+    .bind(retryCutoff, remaining)
+    .all<{ lower: string; name: string; kind_rank: number; latest_at: number }>()).results;
+  const combined: { lower: string; name: string; kind_rank: number; latest_at: number; resolved: boolean }[] = [];
+  const seen = new Set<string>();
+  for (const row of [...pendingRows.map((row) => ({ ...row, resolved: false })), ...enrichRows.map((row) => ({ ...row, resolved: true }))]) {
+    if (seen.has(row.lower)) continue;
+    seen.add(row.lower);
+    combined.push(row);
+  }
+  combined.sort((a, b) => a.kind_rank - b.kind_rank || b.latest_at - a.latest_at || a.lower.localeCompare(b.lower));
+  const candidates = combined.slice(0, remaining);
   let enqueued = 0;
   const retrySlot = Math.floor(now / DAY_MS);
   for (const candidate of candidates) {
@@ -948,6 +1068,18 @@ export async function scheduleFeaturedHydration(
       .bind(candidate.lower)
       .first<{ n: number }>();
     const hasPrevious = Number(previous?.n ?? 0) > 0;
+    let idempotencyKey: string;
+    if (candidate.resolved) {
+      const priorV2 = await db
+        .prepare("SELECT COUNT(*) AS n FROM collection_tasks WHERE task_type = 'FEATURED_HYDRATE' AND target_key = ? AND idempotency_key LIKE ?")
+        .bind(candidate.lower, `featured-hydrate:${candidate.lower}:v2%`)
+        .first<{ n: number }>();
+      idempotencyKey = Number(priorV2?.n ?? 0) > 0
+        ? `featured-hydrate:${candidate.lower}:v2:retry:${retrySlot}`
+        : `featured-hydrate:${candidate.lower}:v2`;
+    } else {
+      idempotencyKey = hasPrevious ? `featured-hydrate:${candidate.lower}:retry:${retrySlot}` : `featured-hydrate:${candidate.lower}`;
+    }
     const result = await enqueueTask(
       db,
       {
@@ -957,7 +1089,7 @@ export async function scheduleFeaturedHydration(
         payload: { full_name: candidate.name, repo_full_name_lower: candidate.lower },
         priority: 1,
         maxAttempts: 4,
-        idempotencyKey: hasPrevious ? `featured-hydrate:${candidate.lower}:retry:${retrySlot}` : `featured-hydrate:${candidate.lower}`,
+        idempotencyKey,
       },
       now,
     );

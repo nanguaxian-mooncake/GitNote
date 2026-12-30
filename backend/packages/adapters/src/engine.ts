@@ -87,9 +87,9 @@ export async function runEngineQueue(
   db: Db,
   deps: EngineDeps,
   limit: number,
-  options: { excludeTaskTypes?: string[] } = {},
+  options: { excludeTaskTypes?: string[]; includeTaskTypes?: string[] } = {},
 ): Promise<Awaited<ReturnType<typeof processTasks>>> {
-  return processTasks(db, deps, { limit, excludeTaskTypes: options.excludeTaskTypes });
+  return processTasks(db, deps, { limit, excludeTaskTypes: options.excludeTaskTypes, includeTaskTypes: options.includeTaskTypes });
 }
 
 export async function runTrackedRefreshSchedule(db: Db, now: number = nowMs(), limit = 24): Promise<{ candidates: number; enqueued: number }> {

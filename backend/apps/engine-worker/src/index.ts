@@ -33,6 +33,7 @@ interface Env extends EngineEnvConfig {
   FEATURED_ARTICLES_PER_RUN?: string;
   FEATURED_EXPLAINER_DIRS_PER_RUN?: string;
   FEATURED_HYDRATE_DAILY_BUDGET?: string;
+  FEATURED_HYDRATE_TASKS_PER_TICK?: string;
 }
 
 function featuredOptions(env: Env): FeaturedSyncOptions {
@@ -114,8 +115,13 @@ async function runScheduled(cron: string, env: Env, now: number = Date.now()): P
     maxTopics: boundedIntEnv(env.DISCOVERY_TOPICS_PER_TICK, 1, 0, 5),
   });
   const deps = buildEngineDeps(db, env);
+  let featuredProcessed: unknown = null;
+  const featuredLimit = boundedIntEnv(env.FEATURED_HYDRATE_TASKS_PER_TICK, 2, 0, 10);
+  if (!paused && featuredLimit > 0) {
+    featuredProcessed = await runEngineQueue(db, deps, featuredLimit, { includeTaskTypes: ['FEATURED_HYDRATE'] });
+  }
   const processed = await runEngineQueue(db, deps, tasksPerTick(env), queueOptions);
-  return { cron, enqueued, processed };
+  return { cron, enqueued, featured_processed: featuredProcessed, processed };
 }
 
 export default {
