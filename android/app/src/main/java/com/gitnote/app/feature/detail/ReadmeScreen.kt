@@ -51,10 +51,11 @@ fun ReadmeScreen(
     owner: String,
     name: String,
     titleForRoute: (String) -> String,
+    onOpenAiSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val vm = appViewModel<ReadmeViewModel>(key = "readme_${owner}_${name}") {
-        ReadmeViewModel(owner, name, it.repository)
+        ReadmeViewModel(owner, name, it.repository, it.aiReadmeService)
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -72,7 +73,16 @@ fun ReadmeScreen(
     }
 
     val currentReadme = state.readme
-    val markdown = currentReadme?.let { readmeMarkdownForReader(it) }.orEmpty()
+    val sourceIsChinese = currentReadme?.let { readmeIsNativeChinese(it) } == true
+    val localTranslated = state.requestedLang == "zh" &&
+        !state.translatedMarkdown.isNullOrBlank() &&
+        currentReadme != null &&
+        !sourceIsChinese
+    val markdown = if (localTranslated) {
+        state.translatedMarkdown.orEmpty()
+    } else {
+        currentReadme?.let { readmeMarkdownForReader(it) }.orEmpty()
+    }
     val blocks = remember(markdown) { if (markdown.isBlank()) emptyList() else MarkdownParser.parse(markdown) }
     val baseDir = currentReadme?.let { readmeBasePath(it) }.orEmpty()
     val branch = currentReadme?.branch?.takeIf { it.isNotBlank() } ?: "main"
@@ -117,8 +127,11 @@ fun ReadmeScreen(
                         name = name,
                         readme = readme,
                         state = state,
+                        localTranslated = localTranslated,
                         onLanguageSelect = { lang -> vm.selectLanguage(lang) },
                         onRetry = { vm.retry() },
+                        onRetranslate = { vm.retranslate() },
+                        onOpenAiSettings = onOpenAiSettings,
                     )
                 }
                 if (markdown.isBlank()) {
@@ -164,27 +177,28 @@ fun ReadmeScreen(
                             )
                         }
                     }
-                    item(key = "readme_footer") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            readme.display?.let { display ->
-                                if (display.source == "ai_translation") {
-                                    Text(
-                                        text = buildString {
-                                            append("当前展示由 ")
-                                            append(display.modelId?.takeIf { it.isNotBlank() } ?: "AI")
-                                            append(" 生成的简体中文翻译；代码块、命令与链接保持原样。")
-                                        },
-                                        style = MochiTheme.textStyles.labelSmall,
-                                        color = MochiTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                    if (localTranslated) {
+                        item(key = "readme_local_footer") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append("当前展示由你配置的模型 ")
+                                        append(state.translatedModel.ifBlank { "AI" })
+                                        append(" 生成的简体中文翻译")
+                                        if (state.translatedCacheHit) append("（本地缓存）")
+                                        if (state.translatedPartial) append("；长文档超出单次翻译上限的部分保留原文")
+                                        append("；代码块、链接与图片保持原样。")
+                                    },
+                                    style = MochiTheme.textStyles.labelSmall,
+                                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            Spacer(Modifier.height(24.dp + bottomInset))
                         }
                     }
+                    item(key = "readme_footer") { Spacer(Modifier.height(24.dp + bottomInset)) }
                 }
                 if (markdown.isBlank()) {
                     item(key = "readme_empty_bottom") { Spacer(Modifier.height(32.dp + bottomInset)) }
@@ -218,11 +232,14 @@ private fun ReadmeHeader(
     name: String,
     readme: ReadmeDto,
     state: ReadmeUiState,
+    localTranslated: Boolean,
     onLanguageSelect: (String) -> Unit,
     onRetry: () -> Unit,
+    onRetranslate: () -> Unit,
+    onOpenAiSettings: () -> Unit,
 ) {
     val colors = MochiTheme.colorScheme
-    val sourceLabel = readmeSourceBadge(readme, state.requestedLang)
+    val sourceLabel = readmeSourceBadge(readme, state, localTranslated)
     val path = selectedReadmePath(readme)
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -265,14 +282,18 @@ private fun ReadmeHeader(
             readme = readme,
             requestedLang = state.requestedLang,
             loading = state.loading,
+            localTranslated = localTranslated,
+            translatedPartial = state.translatedPartial,
+            translationNeedsConfig = state.translationNeedsConfig,
             onLanguageSelect = onLanguageSelect,
         )
-        ReadmeTranslationNotice(
+        ReadmeLocalNotice(
             readme = readme,
-            requestedLang = state.requestedLang,
-            loading = state.loading,
-            error = state.error,
+            state = state,
+            localTranslated = localTranslated,
             onRetry = onRetry,
+            onRetranslate = onRetranslate,
+            onOpenAiSettings = onOpenAiSettings,
         )
     }
 }
@@ -282,6 +303,9 @@ private fun ReadmeLanguageBar(
     readme: ReadmeDto,
     requestedLang: String,
     loading: Boolean,
+    localTranslated: Boolean,
+    translatedPartial: Boolean,
+    translationNeedsConfig: Boolean,
     onLanguageSelect: (String) -> Unit,
 ) {
     val colors = MochiTheme.colorScheme
@@ -297,9 +321,6 @@ private fun ReadmeLanguageBar(
                 background = colors.primaryContainer,
                 contentColor = colors.onPrimaryContainer,
             )
-            if (display?.partial == true) {
-                TagPill(text = "部分翻译", background = colors.tertiary.copy(alpha = 0.18f), contentColor = colors.onSurface)
-            }
         }
         return
     }
@@ -308,8 +329,9 @@ private fun ReadmeLanguageBar(
         (requestedLang == "auto" && (display?.source == "native_zh" || display?.language == "zh" || sourceLanguage == "zh"))
     val zhLabel = when {
         hasNativeZh -> "中文 · 原生"
-        display?.source == "ai_translation" -> if (display.partial) "中文 · AI 翻译（部分）" else "中文 · AI 翻译"
-        else -> "中文 · AI 翻译"
+        localTranslated -> if (translatedPartial) "中文 · 我的 AI 翻译（部分）" else "中文 · 我的 AI 翻译"
+        translationNeedsConfig -> "中文 · 未配置 AI"
+        else -> "中文 · 我的 AI 翻译"
     }
     val originalLabel = if (sourceLanguage == "en") "English 原文" else "原文"
     Row(
@@ -354,106 +376,86 @@ private fun ReadmeLanguageTab(
 }
 
 @Composable
-private fun ReadmeTranslationNotice(
+private fun ReadmeLocalNotice(
     readme: ReadmeDto,
-    requestedLang: String,
-    loading: Boolean,
-    error: String,
+    state: ReadmeUiState,
+    localTranslated: Boolean,
     onRetry: () -> Unit,
+    onRetranslate: () -> Unit,
+    onOpenAiSettings: () -> Unit,
 ) {
     val colors = MochiTheme.colorScheme
-    val display = readme.display
-    val translation = readme.translation
-    val failed = display?.source == "original_fallback" || display?.source == "fallback_excerpt"
-    val showFailureNotice = failed
-    val isPartial = display?.partial == true
-    val limited = translation?.status == "limited" && !failed
-    if (!loading && error.isBlank() && !showFailureNotice && !isPartial && !limited && translation?.status != "failed") return
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (loading) {
-            Text(
-                text = "正在加载 README…",
-                style = MochiTheme.textStyles.labelSmall,
-                color = colors.onSurfaceVariant,
+    if (state.requestedLang != "zh") return
+    if (readmeIsNativeChinese(readme)) return
+    val sourceMarkdown = readmeMarkdownForReader(readme)
+    if (sourceMarkdown.isBlank()) return
+    when {
+        state.translationNeedsConfig -> {
+            NoticeCard(
+                message = "未配置 AI：当前显示原文。项目简介、核心亮点与主要功能等基础信息不依赖 AI；如需翻译 README，请前往「我的 → AI 设置」配置你自己的 API 地址、密钥与模型。",
+                actionLabel = "前往 AI 设置",
+                onAction = onOpenAiSettings,
             )
         }
-        if (error.isNotBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = error,
-                    style = MochiTheme.textStyles.labelSmall,
-                    color = colors.error,
-                    modifier = Modifier.weight(1f),
-                )
-                ReadmeActionPill(text = "重试", onClick = onRetry)
-            }
+        state.translationLoading -> {
+            val progress = if (state.translationProgress.isNotBlank()) "（${state.translationProgress}）" else ""
+            NoticeCard(
+                message = "正在使用你的 AI 配置翻译 README$progress，当前先展示原文…",
+            )
         }
-        if (showFailureNotice && !loading) {
-            val message = when {
-                display?.source == "fallback_excerpt" -> "原始 README 暂不可用，当前展示服务端摘要。"
-                else -> when (translation?.errorCode) {
-                    "daily_limit" -> "今日 AI 翻译额度已用完，当前显示原文，可明天再试或手动重试。"
-                    "ai_quota" -> "AI 翻译服务的今日免费额度已用完，当前显示原文；额度重置后可再次翻译。"
-                    "translation_disabled" -> "服务端未开启 README 翻译，当前显示原文。"
-                    "ai_rate_limit" -> "AI 翻译服务暂时限流，当前显示原文。"
-                    "ai_timeout" -> "AI 翻译超时，当前显示原文。"
-                    "ai_balance", "ai_auth" -> "AI 翻译服务暂不可用，当前显示原文。"
-                    else -> "AI 翻译暂不可用，当前显示原文。"
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MochiRoundedRectangle(12.dp))
-                    .background(colors.tertiary.copy(alpha = 0.12f))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = message,
-                    style = MochiTheme.textStyles.labelSmall,
-                    color = colors.onSurface,
+        state.translationError.isNotBlank() -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                NoticeCard(
+                    message = "翻译失败：${state.translationError}\n当前保留原文。可重试，或检查 AI 设置。",
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    display?.fallbackReason?.let { reason ->
-                        Text(
-                            text = "原因：${readmeErrorReasonLabel(reason)}",
-                            style = MochiTheme.textStyles.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (translation?.retryable != false) {
-                        ReadmeActionPill(
-                            text = if (display?.source == "fallback_excerpt") "重试加载" else "重试翻译",
-                            onClick = onRetry,
-                        )
-                    }
+                    ReadmeActionPill(text = "重试翻译", onClick = onRetry)
+                    ReadmeActionPill(text = "AI 设置", onClick = onOpenAiSettings)
                 }
             }
         }
-        if (!loading && isPartial) {
-            val translated = translation?.chunksTranslated ?: 0
-            val total = translation?.chunksTotal ?: 0
-            Text(
-                text = "长文档已翻译 $translated/$total 段，超出自动翻译上限的段落保留原文。",
-                style = MochiTheme.textStyles.labelSmall,
-                color = colors.onSurfaceVariant,
-            )
+        localTranslated -> {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (state.translatedPartial) {
+                        "已翻译前部内容，超出上限的段落保留原文。"
+                    } else if (state.translatedCacheHit) {
+                        "已从本地缓存读取你自己的 AI 翻译结果。"
+                    } else {
+                        "已使用你自己的 AI 配置完成翻译。"
+                    },
+                    style = MochiTheme.textStyles.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                ReadmeActionPill(text = "重新翻译", onClick = onRetranslate)
+            }
         }
-        if (!loading && limited) {
-            Text(
-                text = "今日 AI 翻译额度已用完。",
-                style = MochiTheme.textStyles.labelSmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-        if (!loading && requestedLang == "zh" && translation?.status == "failed" && !showFailureNotice) {
-            Text(
-                text = "AI 翻译暂不可用，当前显示原文。",
-                style = MochiTheme.textStyles.labelSmall,
-                color = colors.onSurfaceVariant,
-            )
+    }
+}
+
+@Composable
+private fun NoticeCard(
+    message: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val colors = MochiTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MochiRoundedRectangle(12.dp))
+            .background(colors.tertiary.copy(alpha = 0.12f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = message,
+            style = MochiTheme.textStyles.labelSmall,
+            color = colors.onSurface,
+        )
+        if (actionLabel != null && onAction != null) {
+            ReadmeActionPill(text = actionLabel, onClick = onAction)
         }
     }
 }
@@ -473,13 +475,25 @@ private fun ReadmeActionPill(text: String, onClick: () -> Unit) {
     )
 }
 
-private fun readmeSourceBadge(readme: ReadmeDto, requestedLang: String): String {
+private fun readmeIsNativeChinese(readme: ReadmeDto): Boolean {
+    if (readme.nativeChinese != null) return true
+    if (readme.display?.source == "native_zh") return true
+    if (readme.languages.any { it.source == "native_zh" }) return true
+    return readme.sourceLanguage.equals("zh", ignoreCase = true)
+}
+
+private fun readmeSourceBadge(readme: ReadmeDto, state: ReadmeUiState, localTranslated: Boolean): String {
+    if (localTranslated) return if (state.translatedPartial) "我的 AI 翻译（部分）" else "我的 AI 翻译"
     val display = readme.display
     return when (display?.source) {
         "native_zh" -> "原生中文"
         "ai_translation" -> if (display.partial) "AI 翻译（部分）" else "AI 翻译"
-        "original_fallback" -> if (requestedLang == "zh") "翻译未完成 · 原文" else "原文"
-        "fallback_excerpt" -> "服务端摘要"
+        "original_fallback" -> when {
+            isReadmeTranslationPending(readme) -> "翻译中 · 原文"
+            state.requestedLang == "zh" -> "翻译未完成 · 原文"
+            else -> "原文"
+        }
+        "fallback_excerpt" -> "摘要"
         "original" -> if (display.language == "zh") "中文原文" else "原文"
         "empty" -> "暂无 README"
         else -> display?.sourceLabel.orEmpty()
@@ -507,20 +521,4 @@ private fun readmeMarkdownForReader(readme: ReadmeDto): String {
     if (readme.markdown.isNotBlank()) return readme.markdown
     if (readme.excerpt.isNotBlank()) return readme.excerpt
     return ""
-}
-
-private fun readmeErrorReasonLabel(code: String): String = when (code) {
-    "ai_quota" -> "AI 翻译免费额度已用尽（Cloudflare Workers AI）"
-    "daily_limit" -> "达到 GitNote 每日翻译上限"
-    "ai_rate_limit" -> "AI 服务限流"
-    "ai_timeout" -> "AI 服务超时"
-    "translation_disabled" -> "服务端已关闭 README 翻译"
-    "translation_unavailable" -> "服务端未配置翻译模型"
-    "readme_raw_unavailable" -> "原始 README 暂不可用"
-    "ai_auth" -> "AI 服务鉴权失败"
-    "ai_balance" -> "AI 服务余额不足"
-    "ai_upstream" -> "AI 上游服务异常"
-    "invalid_response" -> "翻译结果校验失败"
-    "readme_missing" -> "仓库没有 README 文件"
-    else -> code
 }

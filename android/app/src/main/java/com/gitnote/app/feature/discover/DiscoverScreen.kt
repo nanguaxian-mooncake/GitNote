@@ -51,6 +51,7 @@ import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
+import ui.feice.mochi.basic.MochiSurface
 import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
@@ -66,6 +67,7 @@ import ui.feice.mochi.theme.MochiTheme
 @Composable
 fun DiscoverScreen(
     onOpenDetail: (CardDto, String) -> Unit,
+    onOpenFeatured: () -> Unit,
 ) {
     val vm = appViewModel<DiscoverViewModel> { DiscoverViewModel(it.repository) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -140,6 +142,13 @@ fun DiscoverScreen(
                 )
             },
         ) {
+            item(key = "featured_entry") {
+                FeaturedChannelEntry(
+                    onClick = onOpenFeatured,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
             item(key = "categories") {
                 MochiChipGroup(
                     wrap = true,
@@ -351,6 +360,46 @@ fun DiscoverScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedChannelEntry(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MochiTheme.colorScheme
+    MochiSurface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MochiRoundedRectangle(20.dp),
+        color = colors.surfaceContainerLow,
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            MochiLucideIcon("sparkles", size = 22.dp, tint = colors.primary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "精选月刊",
+                    style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "来自 HelloGitHub 的精选开源项目 · 月刊 / 每周热点 / 项目讲解",
+                    style = MochiTheme.textStyles.footnote,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                )
+            }
+            Text(
+                text = "进入",
+                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                color = colors.primary,
+            )
         }
     }
 }

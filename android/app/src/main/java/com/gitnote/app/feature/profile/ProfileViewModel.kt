@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gitnote.app.core.datastore.AppSettings
 import com.gitnote.app.core.datastore.SettingsStore
-import com.gitnote.app.core.model.AiKeyStatusDto
 import com.gitnote.app.core.model.BrowsingHistoryEntry
 import com.gitnote.app.core.model.CategoryDto
 import com.gitnote.app.core.model.DeletedData
@@ -27,9 +26,6 @@ data class ProfileUiState(
     val history: List<BrowsingHistoryEntry> = emptyList(),
     val categories: List<CategoryDto> = emptyList(),
     val loadedOnce: Boolean = false,
-    val aiKey: AiKeyStatusDto? = null,
-    val aiKeyLoading: Boolean = false,
-    val aiKeySaving: Boolean = false,
 )
 
 class ProfileViewModel(
@@ -46,7 +42,6 @@ class ProfileViewModel(
     val messages = _messages.asSharedFlow()
 
     fun refresh() {
-        refreshAiKeyStatus()
         viewModelScope.launch {
             val history = repository.history()
             _state.update { it.copy(history = history) }
@@ -61,41 +56,6 @@ class ProfileViewModel(
             val latestHistory = repository.history()
             _state.update { it.copy(history = latestHistory) }
         }
-    }
-
-    fun refreshAiKeyStatus() {
-        if (_state.value.aiKeyLoading) return
-        viewModelScope.launch {
-            _state.update { it.copy(aiKeyLoading = true) }
-            when (val result = repository.aiKeyStatus()) {
-                is ApiResult.Success -> _state.update { it.copy(aiKey = result.value, aiKeyLoading = false) }
-                is ApiResult.Failure -> _state.update { it.copy(aiKeyLoading = false) }
-            }
-        }
-    }
-
-    suspend fun saveAiKey(apiKey: String): ApiResult<AiKeyStatusDto> {
-        _state.update { it.copy(aiKeySaving = true) }
-        val result = repository.saveAiKey(apiKey.trim())
-        _state.update {
-            when (result) {
-                is ApiResult.Success -> it.copy(aiKey = result.value, aiKeySaving = false)
-                is ApiResult.Failure -> it.copy(aiKeySaving = false)
-            }
-        }
-        return result
-    }
-
-    suspend fun deleteAiKey(): ApiResult<AiKeyStatusDto> {
-        _state.update { it.copy(aiKeySaving = true) }
-        val result = repository.deleteAiKey()
-        _state.update {
-            when (result) {
-                is ApiResult.Success -> it.copy(aiKey = result.value, aiKeySaving = false)
-                is ApiResult.Failure -> it.copy(aiKeySaving = false)
-            }
-        }
-        return result
     }
 
     fun updateDisplayName(name: String) {

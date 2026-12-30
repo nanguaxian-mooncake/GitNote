@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildAiContentInput, applyBasicFilters, buildContentFingerprint, buildGeneratedCoverSvg, buildTemplateContent, computeScores, parseReadme, parseTrendingHtml, prepareSearchQuery, validateAiOutput, inferCategorySlug, isPrivateOrUnsafeHost, normalizeImageUrl } from '../packages/engine-core/src/index.ts';
+import { applyBasicFilters, buildContentFingerprint, buildGeneratedCoverSvg, buildTemplateContent, computeScores, parseReadme, parseTrendingHtml, prepareSearchQuery, validateAiOutput, inferCategorySlug, isPrivateOrUnsafeHost, normalizeImageUrl } from '../packages/engine-core/src/index.ts';
 import { buildQueryTokens, buildSearchTokens } from '../packages/domain/src/text.ts';
 import type { ScoreInputs } from '../packages/engine-core/src/index.ts';
 import { quotaAllows, quotaUpdateFromHeaders, quotaReserve } from '../packages/engine-core/src/quota.ts';
@@ -209,7 +209,7 @@ test('generated cover: deterministic SVG and escapes XML', () => {
 });
 
 function contentInput(repo = makeRepo()) {
-  return buildAiContentInput({
+  return {
     repo: {
       full_name: repo.full_name,
       description: repo.description,
@@ -219,15 +219,18 @@ function contentInput(repo = makeRepo()) {
       license_spdx: repo.license?.spdx_id ?? null,
       stars: repo.stargazers_count,
       forks: repo.forks_count,
-      repo_created_at: FIXED_NOW - 500 * 86_400_000,
-      repo_pushed_at: FIXED_NOW - 8 * 86_400_000,
+      created_at: repo.created_at,
+      pushed_at: repo.pushed_at,
       archived: repo.archived,
       default_branch: repo.default_branch ?? 'main',
     },
-    readmeExcerpt: makeReadme(),
-    releases: [{ tag: 'v1.2.0', name: 'v1.2.0', body: '修复问题' }],
-    categoryHint: 'android',
-  });
+    readme_excerpt: makeReadme(),
+    readme_headings: ['Features', 'Installation', 'Usage'],
+    release_excerpt: 'v1.2.0 修复问题',
+    files_summary: [],
+    image_notes: [],
+    category_hint: 'android',
+  };
 }
 
 test('content: validates good AI output and rejects unsafe or incomplete output', () => {

@@ -1,28 +1,25 @@
 import type { GitHubRepo, ImageCandidate, SearchResultItem } from '../../domain/src/types.ts';
 import { dayKeyUtc, msFromIso, nowMs } from '../../domain/src/time.ts';
 import { sha256Hex } from '../../domain/src/id.ts';
-import { PROMPT_VERSION, SCHEMA_VERSION } from '../../domain/src/config.ts';
+import { SCHEMA_VERSION } from '../../domain/src/config.ts';
 import {
   applyBasicFilters,
   assessCandidateMetadata,
   assessRepoQuality,
-  buildAiContentInput,
   buildContentFingerprint,
-  buildTemplateContent,
   computeScores,
-  extractMarkdownHeadings,
+  extractProjectContent,
   inferCategorySlug,
   parseReadmeSafe,
-  validateAiOutput,
+  PROJECT_EXTRACTION_VERSION,
 } from '../../engine-core/src/index.ts';
 import type { ScoreInputs } from '../../engine-core/src/index.ts';
 import { quotaAllows } from '../../engine-core/src/quota.ts';
-import type { AiProvider } from './ai.ts';
-import { AiProviderError, TemplateProvider } from './ai.ts';
 import type { GitHubClient, GitHubResource } from './github.ts';
 import { GitHubError } from './github.ts';
 import { loadReadmeDocuments } from './readme-documents.ts';
 import type { Db } from './db.ts';
+import type { NormalizedContent } from '../../engine-core/src/content.ts';
 import {
   approveContent,
   claimTask,
@@ -30,7 +27,6 @@ import {
   enqueueTask,
   failTask,
   findContentByFingerprint,
-  getAiUsageDay,
   getLatestSnapshotBefore,
   getQuotaState,
   finishDiscoveryRun,
@@ -45,7 +41,6 @@ import {
   insertRepositorySnapshot,
   parseJson,
   reapExpiredTasks,
-  recordAiUsage,
   recordQualityScore,
   recordRepositoryDiscovery,
   repoInputFromGitHub,
@@ -61,22 +56,19 @@ import {
 } from './storage.ts';
 import { candidateMetadataFromGitHub } from '../../engine-core/src/quality.ts';
 import { runDiscoveryHandler } from './discovery/registry.ts';
+import { hydrateFeaturedRepo } from './featured/sync.ts';
 import type { RepoInput, RepoRow, TaskRow } from './storage.ts';
 
 import { PipelineError } from './errors.ts';
 export { PipelineError };
 
 export interface EngineConfig {
-  aiDailyBudgetMicros: number;
-  aiDailyMaxRequests: number;
   autoApproveMinConfidence: number;
   maxImagesPerRepo: number;
 }
 
 export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
-  aiDailyBudgetMicros: 500_000,
-  aiDailyMaxRequests: 60,
-  autoApproveMinConfidence: 0.7,
+  autoApproveMinConfidence: 0.5,
   maxImagesPerRepo: 5,
 };
 
@@ -87,8 +79,6 @@ export interface ImageProbeOk {
 
 export interface EngineDeps {
   github: GitHubClient;
-  providers: AiProvider[];
-  templates?: TemplateProvider;
   now?: () => number;
   config?: Partial<EngineConfig>;
   imageValidator?: (url: string) => Promise<ImageProbeOk>;
@@ -796,57 +786,13 @@ async function handleAiGenerate(db: Db, task: TaskRow, deps: EngineDeps, now: nu
   const repo = repoId ? await getRepositoryById(db, repoId) : null;
   if (!repo) throw new PipelineError('AI_GENERATE 找不到仓库', { retryable: false });
   if (repo.deleted_at) return { skipped: 'deleted', repo_id: repo.id };
-  const templates = deps.templates ?? new TemplateProvider();
   const config = resolveConfig(deps);
-
-  const releasesRows = await db
-    .prepare('SELECT tag, name, body_excerpt FROM repository_releases WHERE repo_id = ? ORDER BY (published_at IS NULL), published_at DESC, id DESC LIMIT 3')
-    .bind(repo.id)
-    .all<{ tag: string; name: string | null; body_excerpt: string | null }>();
-  const imagesRows = await db.prepare("SELECT kind, alt_text, source_page FROM project_images WHERE repo_id = ? AND status = 'valid' ORDER BY priority ASC LIMIT 8").bind(repo.id).all<{ kind: string; alt_text: string | null; source_page: string }>();
   const categoryRow = await db
     .prepare("SELECT t.slug FROM repository_topics rt JOIN topics t ON t.id = rt.topic_id WHERE rt.repo_id = ? AND t.kind = 'category' ORDER BY rt.confidence DESC LIMIT 1")
     .bind(repo.id)
     .first<{ slug: string }>();
   const topics = parseJson<string[]>(repo.topics_json, []);
-  const readmeForAi = (repo.readme_markdown && repo.readme_markdown.trim()) || repo.readme_excerpt || '';
-  let filesSummary: string[] = [];
-  try {
-    const entries = await deps.github.listRootContents(repo.owner_login, repo.name, repo.default_branch || 'main');
-    filesSummary = entries
-      .map((entry) => {
-        const path = (entry.path ?? entry.name ?? '').trim();
-        if (!path) return '';
-        return entry.type === 'dir' ? `${path}/` : path;
-      })
-      .filter(Boolean)
-      .slice(0, 40);
-  } catch {
-    filesSummary = [];
-  }
-  const aiInput = buildAiContentInput({
-    repo: {
-      full_name: repo.full_name,
-      description: repo.description,
-      homepage: repo.homepage,
-      language: repo.language,
-      topics,
-      license_spdx: repo.license_spdx,
-      stars: repo.stars,
-      forks: repo.forks,
-      repo_created_at: repo.repo_created_at,
-      repo_pushed_at: repo.repo_pushed_at,
-      archived: Boolean(repo.archived),
-      default_branch: repo.default_branch,
-    },
-    readmeExcerpt: readmeForAi,
-    readmeHeadings: extractMarkdownHeadings(readmeForAi),
-    releases: releasesRows.results.map((row) => ({ tag: row.tag, name: row.name, body: row.body_excerpt })),
-    filesSummary,
-    imageNotes: imagesRows.results.map((row) => `${row.kind} (${row.source_page})${row.alt_text ? `: ${row.alt_text}` : ''}`),
-    categoryHint: categoryRow?.slug,
-  });
-
+  const readmeMarkdown = repo.readme_markdown || repo.readme_excerpt || '';
   const repoFields = {
     full_name: repo.full_name,
     description: repo.description,
@@ -855,161 +801,148 @@ async function handleAiGenerate(db: Db, task: TaskRow, deps: EngineDeps, now: nu
     license_spdx: repo.license_spdx,
     default_branch: repo.default_branch,
     homepage: repo.homepage,
+    readme_path: repo.readme_path,
+    readme_language: repo.readme_language,
+    native_zh_path: repo.readme_native_zh_path,
+    native_zh_sha256: repo.readme_native_zh_sha256,
   };
-  const fingerprintFor = (modelId: string) =>
-    buildContentFingerprint({ repoFields, readmeSha256: repo.readme_sha256 ?? '', latestReleaseTag: repo.latest_release_tag, modelId, promptVersion: PROMPT_VERSION, schemaVersion: SCHEMA_VERSION });
-
-  const finishWithContent = async (
-    normalized: NonNullable<ReturnType<typeof validateAiOutput>['normalized']>,
-    meta: { fingerprint: string; modelId: string; tokensIn: number; tokensOut: number; costMicros: number; note?: string },
-  ) => {
-    const baseInputs = await scoreInputsFromRepo(db, repo, now);
-    const { aiValueScore: _aiValue, aiPresentationScore: _aiPresentation, ...deterministicInputs } = baseInputs;
-    const scoringConfig = await getScoringConfig(db);
-    const rescored = computeScores({ ...deterministicInputs, now }, scoringConfig);
-    await recordQualityScore(
-      db,
-      {
-        repoId: repo.id,
-        configVersion: rescored.configVersion,
-        qualityScore: rescored.qualityScore,
-        popularityScore: rescored.popularityScore,
-        subScores: rescored.subScores,
-        eligibility: rescored.eligibility,
-        inputs: { ...deterministicInputs, now } as unknown as Record<string, unknown>,
-        breakdown: { ...rescored.breakdown, reasons: rescored.reasons },
-      },
-      now,
-    );
-    const inserted = await insertProjectContent(
-      db,
-      {
-        repoId: repo.id,
-        sourceFingerprint: meta.fingerprint,
-        status: 'draft',
-        modelId: meta.modelId,
-        promptVersion: PROMPT_VERSION,
-        schemaVersion: SCHEMA_VERSION,
-        content: normalized,
-        tokensIn: meta.tokensIn,
-        tokensOut: meta.tokensOut,
-        costMicros: meta.costMicros,
-        generatedAt: now,
-      },
-      now,
-    );
-    const canAutoApprove = rescored.eligibility !== 'reject' && normalized.confidence >= config.autoApproveMinConfidence;
-    if (canAutoApprove) {
-      await approveContent(db, inserted.id, meta.note ?? 'auto_approved', now);
-    }
-    await upsertRepositoryTopics(db, repo.id, normalized.topics, meta.modelId === templates.modelId ? 'template' : 'ai', normalized.category_slug, now);
+  const fingerprint = await buildContentFingerprint({
+    repoFields,
+    readmeSha256: repo.readme_sha256 ?? '',
+    latestReleaseTag: repo.latest_release_tag,
+    modelId: PROJECT_EXTRACTION_VERSION,
+    promptVersion: PROJECT_EXTRACTION_VERSION,
+    schemaVersion: SCHEMA_VERSION,
+  });
+  const existing = await findContentByFingerprint(db, repo.id, fingerprint);
+  if (existing) {
     await upsertContentTask(
       db,
-      {
-        repoId: repo.id,
-        stage: 'content',
-        fingerprint: meta.fingerprint,
-        status: 'succeeded',
-        modelId: meta.modelId,
-        promptVersion: PROMPT_VERSION,
-        attempts: 1,
-        tokensIn: meta.tokensIn,
-        tokensOut: meta.tokensOut,
-        costMicros: meta.costMicros,
-        errorCode: meta.note ?? null,
-      },
+      { repoId: repo.id, stage: 'content', fingerprint, status: 'skipped', modelId: PROJECT_EXTRACTION_VERSION, promptVersion: PROJECT_EXTRACTION_VERSION, errorCode: 'fingerprint_cache_hit', errorMessage: existing.status },
       now,
     );
-    return {
-      repo_id: repo.id,
-      content_id: inserted.id,
-      content_version: inserted.version,
-      status: canAutoApprove ? 'approved' : 'draft',
-      eligibility: rescored.eligibility,
-      quality_score: rescored.qualityScore,
-      model_id: meta.modelId,
-      fallback: false,
-    };
+    return { repo_id: repo.id, content_id: existing.id, status: existing.status, model_id: existing.model_id, generation_mode: 'rules', cached: true, fallback: false };
+  }
+
+  const extracted = extractProjectContent({
+    repo: {
+      full_name: repo.full_name,
+      description: repo.description,
+      homepage: repo.homepage,
+      language: repo.language,
+      topics,
+      default_branch: repo.default_branch,
+    },
+    readmeMarkdown,
+    readmePath: repo.readme_path,
+    readmeLanguage: repo.readme_language,
+    readmeSha256: repo.readme_sha256,
+    nativeZhMarkdown: repo.readme_native_zh_markdown,
+    nativeZhPath: repo.readme_native_zh_path,
+    categoryHint: categoryRow?.slug ?? null,
+  });
+  const normalized: NormalizedContent = {
+    title_zh: extracted.title,
+    tagline_zh: extracted.tagline,
+    summary_zh: extracted.summary,
+    features: extracted.features,
+    highlights: extracted.highlights,
+    use_cases: extracted.useCases,
+    audience: extracted.audience,
+    tech_stack: extracted.techStack,
+    category: extracted.category,
+    category_slug: extracted.categorySlug,
+    topics: extracted.topics,
+    reason_zh: '',
+    value_evidence: [],
+    confidence: extracted.confidence,
   };
 
-  const failNotes: string[] = [];
-  let dayUsage = await getAiUsageDay(db, dayKeyUtc(now));
-  for (const provider of deps.providers) {
-    if (dayUsage.requests >= config.aiDailyMaxRequests) {
-      failNotes.push('daily_request_cap');
-      break;
-    }
-    if (provider.id === 'deepseek' && dayUsage.cost_micros >= config.aiDailyBudgetMicros) {
-      failNotes.push('budget_exhausted');
-      continue;
-    }
-    const fp = await fingerprintFor(provider.modelId);
-    const existing = await findContentByFingerprint(db, repo.id, fp);
-    if (existing) {
-      await upsertContentTask(db, { repoId: repo.id, stage: 'content', fingerprint: fp, status: 'skipped', modelId: provider.modelId, promptVersion: PROMPT_VERSION, errorCode: 'fingerprint_cache_hit', errorMessage: existing.status }, now);
-      return { repo_id: repo.id, content_id: existing.id, status: existing.status, model_id: existing.model_id, cached: true, fallback: false };
-    }
-    let result;
-    try {
-      result = await provider.generate(aiInput);
-    } catch (error) {
-      const providerError = error instanceof AiProviderError ? error : new AiProviderError('upstream', error instanceof Error ? error.message : String(error));
-      failNotes.push(`${provider.id}:${providerError.code}`);
-      await recordAiUsage(db, { provider: provider.id, model_id: provider.modelId, tokens_in: 0, tokens_out: 0, cost_micros: 0, failed: true }, now);
-      dayUsage = { ...dayUsage, requests: dayUsage.requests + 1, failures: dayUsage.failures + 1 };
-      await upsertContentTask(db, { repoId: repo.id, stage: 'content', fingerprint: fp, status: 'failed', modelId: provider.modelId, promptVersion: PROMPT_VERSION, attempts: 1, errorCode: providerError.code, errorMessage: providerError.message.slice(0, 500) }, now);
-      continue;
-    }
-    const validation = validateAiOutput(result.output, aiInput, { parseString: true });
-    await recordAiUsage(
-      db,
-      { provider: result.usage.provider, model_id: result.usage.model_id, tokens_in: result.usage.tokens_in, tokens_out: result.usage.tokens_out, cost_micros: result.usage.cost_micros, failed: !validation.ok },
-      now,
-    );
-    dayUsage = {
-      ...dayUsage,
-      requests: dayUsage.requests + 1,
-      tokens_in: dayUsage.tokens_in + result.usage.tokens_in,
-      tokens_out: dayUsage.tokens_out + result.usage.tokens_out,
-      cost_micros: dayUsage.cost_micros + result.usage.cost_micros,
-      failures: dayUsage.failures + (validation.ok ? 0 : 1),
-    };
-    if (!validation.ok || !validation.normalized) {
-      failNotes.push(`${provider.id}:validation:${validation.errors[0] ?? 'invalid'}`);
-      await upsertContentTask(db, { repoId: repo.id, stage: 'content', fingerprint: fp, status: 'failed', modelId: provider.modelId, promptVersion: PROMPT_VERSION, attempts: 1, tokensIn: result.usage.tokens_in, tokensOut: result.usage.tokens_out, costMicros: result.usage.cost_micros, errorCode: 'validation_failed', errorMessage: validation.errors.slice(0, 3).join('; ').slice(0, 500) }, now);
-      continue;
-    }
-    const finished = await finishWithContent(validation.normalized, {
-      fingerprint: fp,
-      modelId: provider.modelId,
-      tokensIn: result.usage.tokens_in,
-      tokensOut: result.usage.tokens_out,
-      costMicros: result.usage.cost_micros,
-    });
-    return { ...finished, fallback: false };
-  }
+  const baseInputs = await scoreInputsFromRepo(db, repo, now);
+  const { aiValueScore: _aiValue, aiPresentationScore: _aiPresentation, ...deterministicInputs } = baseInputs;
+  const scoringConfig = await getScoringConfig(db);
+  const rescored = computeScores({ ...deterministicInputs, now }, scoringConfig);
+  await recordQualityScore(
+    db,
+    {
+      repoId: repo.id,
+      configVersion: rescored.configVersion,
+      qualityScore: rescored.qualityScore,
+      popularityScore: rescored.popularityScore,
+      subScores: rescored.subScores,
+      eligibility: rescored.eligibility,
+      inputs: { ...deterministicInputs, now } as unknown as Record<string, unknown>,
+      breakdown: { ...rescored.breakdown, reasons: rescored.reasons },
+    },
+    now,
+  );
+  const inserted = await insertProjectContent(
+    db,
+    {
+      repoId: repo.id,
+      sourceFingerprint: fingerprint,
+      status: 'draft',
+      modelId: PROJECT_EXTRACTION_VERSION,
+      promptVersion: PROJECT_EXTRACTION_VERSION,
+      schemaVersion: SCHEMA_VERSION,
+      content: normalized,
+      tokensIn: 0,
+      tokensOut: 0,
+      costMicros: 0,
+      generatedAt: now,
+      generationMode: 'rules',
+      degraded: false,
+      fallbackReason: null,
+      extractionMeta: extracted.meta as unknown as Record<string, unknown>,
+    },
+    now,
+  );
+  const canAutoApprove = rescored.eligibility !== 'reject' && normalized.confidence >= config.autoApproveMinConfidence;
+  if (canAutoApprove) await approveContent(db, inserted.id, 'rules_extracted', now);
+  await upsertRepositoryTopics(db, repo.id, normalized.topics, 'rules', normalized.category_slug, now);
+  await upsertContentTask(
+    db,
+    {
+      repoId: repo.id,
+      stage: 'content',
+      fingerprint,
+      status: 'succeeded',
+      modelId: PROJECT_EXTRACTION_VERSION,
+      promptVersion: PROJECT_EXTRACTION_VERSION,
+      attempts: 1,
+      tokensIn: 0,
+      tokensOut: 0,
+      costMicros: 0,
+      errorCode: 'rules_extracted',
+    },
+    now,
+  );
+  return {
+    repo_id: repo.id,
+    content_id: inserted.id,
+    content_version: inserted.version,
+    status: canAutoApprove ? 'approved' : 'draft',
+    eligibility: rescored.eligibility,
+    quality_score: rescored.qualityScore,
+    model_id: PROJECT_EXTRACTION_VERSION,
+    generation_mode: 'rules',
+    cached: false,
+    fallback: false,
+    extraction_meta: extracted.meta,
+  };
+}
 
-  // Deterministic template fallback (also used when no AI provider is configured).
-  const templateFp = await fingerprintFor(templates.modelId);
-  const existingTemplate = await findContentByFingerprint(db, repo.id, templateFp);
-  if (existingTemplate) {
-    await upsertContentTask(db, { repoId: repo.id, stage: 'content', fingerprint: templateFp, status: 'skipped', modelId: templates.modelId, promptVersion: PROMPT_VERSION, errorCode: 'fingerprint_cache_hit', errorMessage: existingTemplate.status }, now);
-    return { repo_id: repo.id, content_id: existingTemplate.id, status: existingTemplate.status, model_id: existingTemplate.model_id, cached: true, fallback: true };
+async function handleFeaturedHydrate(db: Db, task: TaskRow, deps: EngineDeps, now: number): Promise<Record<string, unknown>> {
+  const payload = parseJson<Record<string, unknown>>(task.payload_json, {});
+  const fullName = typeof payload.full_name === 'string' && payload.full_name.trim() ? payload.full_name.trim() : task.target_key ?? '';
+  if (!fullName.includes('/')) throw new PipelineError('FEATURED_HYDRATE 任务缺少 full_name', { retryable: false });
+  await assertGithubQuota(db, 'github_core', now);
+  try {
+    const result = await hydrateFeaturedRepo(db, deps, { fullName }, { log: deps.log }, now);
+    return result as unknown as Record<string, unknown>;
+  } catch (error) {
+    throw mapGithubError(error);
   }
-  const template = buildTemplateContent(aiInput);
-  const validation = validateAiOutput(template.raw, aiInput);
-  if (!validation.ok || !validation.normalized) {
-    throw new PipelineError(`模板内容校验失败: ${validation.errors.slice(0, 3).join('; ')}`, { retryable: false });
-  }
-  const finished = await finishWithContent(validation.normalized, {
-    fingerprint: templateFp,
-    modelId: templates.modelId,
-    tokensIn: 0,
-    tokensOut: 0,
-    costMicros: 0,
-    note: failNotes.length > 0 ? `template_fallback:${failNotes.join(',')}`.slice(0, 120) : 'template_no_provider',
-  });
-  return { ...finished, fallback: true, fallback_reasons: failNotes };
 }
 
 export async function runOneTask(db: Db, task: TaskRow, deps: EngineDeps): Promise<{ task_id: string; task_type: string; status: 'succeeded' | 'retry' | 'dead'; result?: Record<string, unknown>; error?: string }> {
@@ -1031,6 +964,9 @@ export async function runOneTask(db: Db, task: TaskRow, deps: EngineDeps): Promi
         break;
       case 'AI_GENERATE':
         result = await handleAiGenerate(db, task, deps, now);
+        break;
+      case 'FEATURED_HYDRATE':
+        result = await handleFeaturedHydrate(db, task, deps, now);
         break;
       case 'CLEANUP':
         result = await runCleanup(db, now);
@@ -1058,13 +994,17 @@ export async function runOneTask(db: Db, task: TaskRow, deps: EngineDeps): Promi
   }
 }
 
-export async function processTasks(db: Db, deps: EngineDeps, options: { limit?: number } = {}): Promise<{ processed: number; succeeded: number; retry: number; dead: number; reaped: number; results: Awaited<ReturnType<typeof runOneTask>>[] }> {
+export async function processTasks(
+  db: Db,
+  deps: EngineDeps,
+  options: { limit?: number; excludeTaskTypes?: string[] } = {},
+): Promise<{ processed: number; succeeded: number; retry: number; dead: number; reaped: number; results: Awaited<ReturnType<typeof runOneTask>>[] }> {
   const limit = Math.max(1, Math.min(options.limit ?? 5, 50));
   const now = (deps.now ?? nowMs)();
   const reaped = await reapExpiredTasks(db, now);
   const results: Awaited<ReturnType<typeof runOneTask>>[] = [];
   for (let i = 0; i < limit; i++) {
-    const task = await claimTask(db, (deps.now ?? nowMs)());
+    const task = await claimTask(db, (deps.now ?? nowMs)(), undefined, { excludeTaskTypes: options.excludeTaskTypes });
     if (!task) break;
     results.push(await runOneTask(db, task, deps));
   }

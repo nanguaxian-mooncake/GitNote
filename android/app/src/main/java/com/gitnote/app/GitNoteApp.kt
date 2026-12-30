@@ -27,10 +27,12 @@ import com.gitnote.app.core.designsystem.LocalToastState
 import com.gitnote.app.core.designsystem.appViewModel
 import com.gitnote.app.core.model.CardDto
 import com.gitnote.app.feature.activity.ActivityScreen
+import com.gitnote.app.feature.ai.AiSettingsScreen
 import com.gitnote.app.feature.bookmarks.BookmarksScreen
 import com.gitnote.app.feature.detail.DetailScreen
 import com.gitnote.app.feature.detail.ReadmeScreen
 import com.gitnote.app.feature.discover.DiscoverScreen
+import com.gitnote.app.feature.featured.FeaturedScreen
 import com.gitnote.app.feature.feed.FeedScreen
 import com.gitnote.app.feature.onboarding.OnboardingScreen
 import com.gitnote.app.feature.profile.ProfileScreen
@@ -107,6 +109,8 @@ private fun titleForRoute(route: String): String = when {
     route == "home" -> "首页"
     route.startsWith("repo/") -> "项目详情"
     route.startsWith("readme/") -> "README"
+    route == "ai-settings" -> "AI 设置"
+    route == "featured" -> "精选月刊"
     else -> "GitNote"
 }
 
@@ -161,8 +165,23 @@ private fun MainRoot(tabState: ui.feice.mochi.navigation.MochiTabScaffoldState) 
                                 owner = parts[1],
                                 name = parts[2],
                                 titleForRoute = ::titleForRoute,
+                                onOpenAiSettings = { nav.push("ai-settings") },
                             )
                         }
+                    }
+                    route == "ai-settings" -> {
+                        AiSettingsScreen(titleForRoute = ::titleForRoute)
+                    }
+                    route == "featured" -> {
+                        FeaturedScreen(
+                            titleForRoute = ::titleForRoute,
+                            onOpenDetail = { card ->
+                                val parts = card.fullName.split("/")
+                                if (parts.size == 2) {
+                                    nav.push("repo/${card.repoId}/${parts[0]}/${parts[1]}", from = "card_${card.repoId}")
+                                }
+                            },
+                        )
                     }
                     else -> HomeTabs(nav = nav, tabState = tabState)
                 }
@@ -224,6 +243,7 @@ private fun HomeTabs(
             )
             1 -> DiscoverScreen(
                 onOpenDetail = { card, _ -> openDetail(card) },
+                onOpenFeatured = { nav.push("featured") },
             )
             2 -> BookmarksScreen(
                 isActive = selectedTab == 2,
@@ -240,6 +260,7 @@ private fun HomeTabs(
                 onOpenRepo = { repoId, owner, name ->
                     nav.push("repo/$repoId/$owner/$name", MochiPageTransition.MochiDepthPush)
                 },
+                onOpenAiSettings = { nav.push("ai-settings") },
             )
         }
     }

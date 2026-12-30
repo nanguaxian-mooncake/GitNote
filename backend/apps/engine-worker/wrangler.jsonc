@@ -3,9 +3,6 @@
   "name": "gitnote-engine",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "ai": {
-    "binding": "AI"
-  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -28,18 +25,11 @@
     "DISCOVERY_SOURCES_PER_TICK": "1",
     "DISCOVERY_TOPICS_PER_TICK": "1",
     "MAX_IMAGES_PER_REPO": "3",
-    "WORKERS_AI_MODEL": "@cf/qwen/qwen3.8-27b",
     "AUTO_APPROVE_MIN_CONFIDENCE": "0.25",
-    "AI_PROVIDER": "auto",
-    "AI_ENABLED": "1",
-    "AI_ALLOW_PAID_MODELS": "0",
-    "AI_CONTENT_ENABLED": "1",
-    "AI_DAILY_MAX_REQUESTS": "60",
-    "AI_DAILY_MAX_TOKENS": "300000",
-    "SILICONFLOW_TIMEOUT_MS": "45000",
-    "SILICONFLOW_MAX_RETRIES": "1",
-    "AI_MAX_CONCURRENCY": "2",
-    "AI_CIRCUIT_FAILURE_THRESHOLD": "3",
-    "AI_CIRCUIT_COOLDOWN_SECONDS": "60"
+    "FEATURED_SYNC_ENABLED": "1",
+    "FEATURED_VOLUMES_PER_RUN": "8",
+    "FEATURED_ARTICLES_PER_RUN": "8",
+    "FEATURED_EXPLAINER_DIRS_PER_RUN": "4",
+    "FEATURED_HYDRATE_DAILY_BUDGET": "150"
   }
 }

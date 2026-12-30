@@ -1,6 +1,6 @@
 import type { Db } from './db.ts';
 import type { FeedCard, GitHubRepo, SearchResultItem } from '../../domain/src/types.ts';
-import { CATEGORY_BY_SLUG, PROMPT_VERSION, SCHEMA_VERSION } from '../../domain/src/config.ts';
+import { CATEGORY_BY_SLUG, SCHEMA_VERSION } from '../../domain/src/config.ts';
 import { CARD_FROM, CARD_SELECT, cardRowWithLanguage, mapCard } from './cards.ts';
 import type { CardRow } from './cards.ts';
 import { GitHubError } from './github.ts';
@@ -9,36 +9,21 @@ const MAX_FEED_LIMIT = 50;
 import { decodeCursor, encodeCursor } from '../../domain/src/cursor.ts';
 import { randomToken, sha256Hex, ulid } from '../../domain/src/id.ts';
 import { dayKeyUtc, isoFromMs, msFromIso, nowMs } from '../../domain/src/time.ts';
-import { buildTemplateContent, inferCategorySlug } from '../../engine-core/src/content.ts';
+import { inferCategorySlug } from '../../engine-core/src/content.ts';
+import { extractProjectContent, PROJECT_EXTRACTION_VERSION } from '../../engine-core/src/project-extract.ts';
+import { parseReadmeSafe } from '../../engine-core/src/readme.ts';
 import { GENERATED_COVER_ASPECT, GENERATED_COVER_HEIGHT, GENERATED_COVER_WIDTH } from '../../engine-core/src/images.ts';
 import { prepareSearchQuery } from '../../engine-core/src/search.ts';
 import type { ContentRow, QualityRow, RepoInput, RepoRow } from './storage.ts';
-import { approveContent, insertProjectContent, parseJson, recordExposures, upsertRepository } from './storage.ts';
+import { approveContent, insertProjectContent, parseJson, recordExposures, updateRepositoryReadme, upsertRepository } from './storage.ts';
 import { applyInteractionSignals, buildHomeFeed, listRecommendedCards } from './recommendation.ts';
-import type { AiProvider } from './ai.ts';
+import { loadReadmeDocuments } from './readme-documents.ts';
 import type { ReadmeDocumentClient } from './readme-documents.ts';
-import type { SemanticSimilarityOptions } from './similarity-service.ts';
-import { rankSimilarRepoIds } from './similarity-service.ts';
-import {
-  README_TRANSLATION_STRATEGY_VERSION,
-  fallbackReadmeLanguage,
-  getOrTranslateReadme,
-  hydrateRepositoryReadme,
-} from './readme-service.ts';
+import { fallbackReadmeLanguage, hydrateRepositoryReadme } from './readme-hydrate.ts';
+import { getRepoFeaturedSources } from './featured-store.ts';
 
-export class ApiError extends Error {
-  code: string;
-  status: number;
-  retryAfter?: number;
-  details?: Record<string, unknown>;
-  constructor(code: string, message: string, status: number, options: { retryAfter?: number; details?: Record<string, unknown> } = {}) {
-    super(message);
-    this.code = code;
-    this.status = status;
-    this.retryAfter = options.retryAfter;
-    this.details = options.details;
-  }
-}
+import { ApiError } from './errors.ts';
+export { ApiError };
 
 export const AUTH_SESSION_DAYS = 30;
 
@@ -133,7 +118,6 @@ export async function authenticate(db: Db, authorization: string | null, now: nu
 export async function deleteAccount(db: Db, auth: AuthContext, now: number = nowMs()): Promise<void> {
   await db.batch([
     db.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now, auth.user.id),
-    db.prepare('DELETE FROM user_ai_keys WHERE user_id = ?').bind(auth.user.id),
     db.prepare('DELETE FROM user_ai_usage_daily WHERE user_id = ?').bind(auth.user.id),
     db.prepare('UPDATE ai_call_logs SET user_id = NULL WHERE user_id = ?').bind(auth.user.id),
     db.prepare('DELETE FROM users WHERE id = ?').bind(auth.user.id),
@@ -425,6 +409,10 @@ function mapContent(row: ContentRow): Record<string, unknown> {
     model_id: row.model_id,
     prompt_version: row.prompt_version,
     confidence: row.confidence,
+    generation_mode: row.generation_mode ?? null,
+    degraded: Boolean(row.degraded),
+    fallback_reason: row.fallback_reason ?? null,
+    extraction_meta: parseJson(row.extraction_meta_json, null),
   };
 }
 
@@ -444,19 +432,7 @@ async function similarCards(
   repoId: string,
   categorySlug: string,
   now: number,
-  semantic?: SemanticSimilarityOptions,
 ): Promise<FeedCard[]> {
-  if (semantic?.enabled) {
-    try {
-      const ranked = await rankSimilarRepoIds(db, repoId, { ...semantic, now });
-      if (ranked && ranked.repo_ids.length > 0) {
-        const semanticCards = await listCardsByIds(db, ranked.repo_ids, now);
-        if (semanticCards.length > 0) return semanticCards;
-      }
-    } catch (error) {
-      console.warn('[similar] semantic ranking failed, falling back to rules:', error instanceof Error ? error.message : String(error));
-    }
-  }
   const primary = await listFeedCards(db, { channel: 'recommend', category: categorySlug, limit: 8, excludeRepoId: repoId }, now);
   if (primary.items.length >= 4) return primary.items;
   const fallback = await listFeedCards(db, { channel: 'recommend', limit: 12, excludeRepoId: repoId }, now);
@@ -507,7 +483,6 @@ export async function getRepoDetail(
   name: string,
   auth: AuthContext | null,
   now: number = nowMs(),
-  options: { semantic?: SemanticSimilarityOptions } = {},
 ): Promise<Record<string, unknown>> {
   const repo = await db.prepare('SELECT * FROM repositories WHERE full_name_lower = ?').bind(`${owner}/${name}`.toLowerCase()).first<RepoRow>();
   if (!repo || repo.deleted_at) throw new ApiError('NOT_FOUND', '项目不存在或已下架', 404);
@@ -527,7 +502,8 @@ export async function getRepoDetail(
     viewer.bookmark_collection_ids = collections.results.map((row) => row.collection_id);
     viewer.bookmarked = viewer.bookmark_collection_ids.length > 0;
   }
-  const similar = await similarCards(db, repo.id, content.category_slug, now, options.semantic);
+  const similar = await similarCards(db, repo.id, content.category_slug, now);
+  const featuredSources = await getRepoFeaturedSources(db, repo.id);
   return {
     repo_id: repo.id,
     full_name: repo.full_name,
@@ -563,19 +539,13 @@ export async function getRepoDetail(
     },
     viewer,
     similar,
+    featured_sources: featuredSources,
   };
 }
 
 export interface RepoReadmeOptions {
   lang?: string | null;
-  retry?: boolean;
   github?: (GitHubFallbackClient & Partial<ReadmeDocumentClient>) | null;
-  translator?: AiProvider | null;
-  translationModelId?: string | null;
-  translateDisabled?: boolean;
-  dailyLimit?: number;
-  maxChars?: number;
-  maxChunks?: number;
 }
 
 export async function getRepoReadme(
@@ -625,6 +595,16 @@ export async function getRepoReadme(
   let translation: Record<string, unknown>;
   let retryable = false;
 
+  const originalDisplay = (label?: string): Record<string, unknown> => ({
+    language: sourceLanguage,
+    source: hasRaw ? 'original' : hasContent ? 'fallback_excerpt' : 'empty',
+    source_label: label ?? (sourceLanguage === 'zh' ? '原文（中文）' : hasContent ? '原文' : '暂无 README'),
+    markdown: hasRaw ? originalMarkdown : excerpt,
+    partial: false,
+    provider: null,
+    model_id: null,
+  });
+
   if (wantsZh) {
     if (nativeChinese) {
       display = {
@@ -643,86 +623,30 @@ export async function getRepoReadme(
         error_code: null,
         retryable: false,
         partial: false,
-        strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+        strategy_version: null,
       };
-    } else if (hasRaw && sourceLanguage !== 'zh') {
-      const sourceSha = repo.readme_sha256 || (await sha256Hex(originalMarkdown));
-      const outcome = await getOrTranslateReadme(
-        db,
-        {
-          repoId: repo.id,
-          sourcePath: repo.readme_path,
-          branch: repo.default_branch || 'main',
-          sourceMarkdown: originalMarkdown,
-          sourceSha256: sourceSha,
-          sourceLanguage,
-        },
-        {
-          translator: options.translator,
-          cacheModelId: options.translationModelId ?? options.translator?.modelId ?? null,
-          disabled: options.translateDisabled,
-          dailyLimit: options.dailyLimit,
-          maxChars: options.maxChars,
-          maxChunks: options.maxChunks,
-          now,
-          retry: Boolean(options.retry),
-        },
-      );
-      retryable = outcome.retryable;
-      if (outcome.status === 'ready' && outcome.markdown != null) {
-        display = {
-          language: 'zh',
-          source: 'ai_translation',
-          source_label: outcome.partial ? 'AI 翻译（部分）' : 'AI 翻译',
-          markdown: outcome.markdown,
-          partial: outcome.partial,
-          provider: outcome.provider,
-          model_id: outcome.model_id,
-        };
-      } else {
-        display = {
-          language: sourceLanguage === 'unknown' ? 'en' : sourceLanguage,
-          source: 'original_fallback',
-          source_label: '原文（翻译暂不可用）',
-          markdown: originalMarkdown,
-          partial: false,
-          provider: outcome.provider,
-          model_id: outcome.model_id,
-          fallback_reason: outcome.status === 'limited' ? 'daily_limit' : outcome.error_code ?? 'translation_unavailable',
-        };
-      }
+    } else if (hasContent) {
+      display = { ...originalDisplay(), fallback_reason: 'client_ai_required' };
       translation = {
         requested_language: 'zh',
-        status: outcome.status,
+        status: 'client_ai',
         target_language: 'zh',
-        error_code: outcome.error_code,
-        retryable: outcome.retryable,
-        partial: outcome.partial,
-        cache_key: outcome.cache_key,
-        chunks_translated: outcome.chunks_translated,
-        chunks_total: outcome.chunks_total,
-        strategy_version: outcome.strategy_version,
+        error_code: null,
+        retryable: false,
+        partial: false,
+        strategy_version: 'client-byok-v1',
       };
     } else {
-      display = {
-        language: sourceLanguage,
-        source: hasContent ? 'fallback_excerpt' : 'empty',
-        source_label: hasContent ? '摘要（原文 Markdown 暂不可用）' : '暂无 README',
-        markdown: hasContent ? excerpt : '',
-        partial: false,
-        provider: null,
-        model_id: null,
-      };
+      display = originalDisplay('暂无 README');
       translation = {
         requested_language: 'zh',
         status: 'unavailable',
         target_language: 'zh',
-        error_code: hasContent ? 'readme_raw_unavailable' : 'readme_missing',
-        retryable: true,
+        error_code: 'readme_missing',
+        retryable: false,
         partial: false,
-        strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+        strategy_version: 'client-byok-v1',
       };
-      retryable = true;
     }
   } else if (wantsAuto) {
     if (nativeChinese) {
@@ -742,39 +666,22 @@ export async function getRepoReadme(
         error_code: null,
         retryable: false,
         partial: false,
-        strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+        strategy_version: null,
       };
     } else {
-      display = {
-        language: sourceLanguage,
-        source: hasRaw ? 'original' : hasContent ? 'fallback_excerpt' : 'empty',
-        source_label: sourceLanguage === 'zh' ? '原文（中文）' : hasContent ? '原文' : '暂无 README',
-        markdown: hasRaw ? originalMarkdown : excerpt,
-        partial: false,
-        provider: null,
-        model_id: null,
-      };
+      display = originalDisplay();
       translation = {
         requested_language: 'auto',
         status: hasContent ? 'not_requested' : 'unavailable',
         target_language: null,
         error_code: hasContent ? null : 'readme_missing',
-        retryable: !hasContent,
+        retryable: false,
         partial: false,
-        strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+        strategy_version: null,
       };
-      if (!hasContent) retryable = true;
     }
   } else {
-    display = {
-      language: sourceLanguage,
-      source: hasRaw ? 'original' : hasContent ? 'fallback_excerpt' : 'empty',
-      source_label: sourceLanguage === 'zh' ? '原文（中文）' : '原文',
-      markdown: hasRaw ? originalMarkdown : excerpt,
-      partial: false,
-      provider: null,
-      model_id: null,
-    };
+    display = originalDisplay();
     translation = {
       requested_language: requestedLangRaw || null,
       status: translationRequested ? 'not_needed' : 'not_requested',
@@ -782,7 +689,7 @@ export async function getRepoReadme(
       error_code: null,
       retryable: false,
       partial: false,
-      strategy_version: README_TRANSLATION_STRATEGY_VERSION,
+      strategy_version: null,
     };
   }
 
@@ -790,7 +697,7 @@ export async function getRepoReadme(
   if (nativeChinese) {
     languages.push({ code: 'zh', label: '中文', source: 'native_zh', available: true });
   } else if (sourceLanguage !== 'zh' && hasRaw) {
-    languages.push({ code: 'zh', label: '中文', source: 'ai_translation', available: true });
+    languages.push({ code: 'zh', label: '中文（需配置自己的 AI）', source: 'client_ai', available: true });
   }
   if (hasRaw || excerpt) {
     languages.push({
@@ -818,6 +725,8 @@ export async function getRepoReadme(
     display,
     translation,
     retryable,
+    job_id: null,
+    translation_state: null,
   };
 }
 
@@ -835,13 +744,12 @@ export async function getRepoSimilar(
   owner: string,
   name: string,
   now: number = nowMs(),
-  options: { semantic?: SemanticSimilarityOptions } = {},
 ): Promise<FeedCard[]> {
   const repo = await db.prepare('SELECT * FROM repositories WHERE full_name_lower = ?').bind(`${owner}/${name}`.toLowerCase()).first<RepoRow>();
   if (!repo || repo.deleted_at) throw new ApiError('NOT_FOUND', '项目不存在或已下架', 404);
   const content = await db.prepare("SELECT category_slug FROM project_contents WHERE repo_id = ? AND status = 'approved' ORDER BY content_version DESC LIMIT 1").bind(repo.id).first<{ category_slug: string }>();
   if (!content) throw new ApiError('NOT_FOUND', '项目内容尚未发布', 404);
-  return similarCards(db, repo.id, content.category_slug, now, options.semantic);
+  return similarCards(db, repo.id, content.category_slug, now);
 }
 
 export async function getRepoStats(db: Db, owner: string, name: string, now: number = nowMs()): Promise<Record<string, unknown>[]> {
@@ -1332,26 +1240,56 @@ export async function importFallbackRepo(
     id: existing?.id ?? `gh_${detail.id}`,
   });
   const categoryHint = inferCategorySlug({ topics, language: detail.language });
-  const template = buildTemplateContent({
+  let readmeMarkdown = '';
+  let nativeZhMarkdown: string | null = null;
+  let nativeZhPath: string | null = null;
+  let readmePath: string | null = null;
+  let readmeLanguage: string | null = null;
+  if (typeof github.getReadme === 'function') {
+    try {
+      const docs = await loadReadmeDocuments(github as unknown as ReadmeDocumentClient, detail.owner?.login || owner, detail.name || name, detail.default_branch ?? 'main');
+      readmeMarkdown = docs.primary?.text ?? '';
+      readmePath = docs.primary?.path ?? null;
+      readmeLanguage = docs.primaryLanguage;
+      nativeZhMarkdown = docs.nativeZh?.text ?? null;
+      nativeZhPath = docs.nativeZh?.path ?? null;
+      const parsedReadme = parseReadmeSafe(readmeMarkdown, { owner: detail.owner?.login || owner, repo: detail.name || name, branch: detail.default_branch ?? 'main' });
+      await updateRepositoryReadme(
+        db,
+        upserted.id,
+        {
+          sha256: await sha256Hex(readmeMarkdown || ''),
+          excerpt: parsedReadme.excerpt,
+          path: readmePath,
+          bytes: parsedReadme.bytes,
+          markdown: readmeMarkdown,
+          language: readmeLanguage,
+          nativeZhPath,
+          nativeZhMarkdown,
+          nativeZhSha256: nativeZhMarkdown ? await sha256Hex(nativeZhMarkdown) : null,
+          markdownUpdatedAt: now,
+        },
+        now,
+      );
+    } catch {
+      readmeMarkdown = '';
+    }
+  }
+  const extracted = extractProjectContent({
     repo: {
       full_name: detail.full_name,
       description: detail.description ?? null,
       homepage: detail.homepage ?? null,
       language: detail.language ?? null,
       topics,
-      license_spdx: spdx,
-      stars: detail.stargazers_count,
-      forks: detail.forks_count,
-      created_at: detail.created_at ?? null,
-      pushed_at: detail.pushed_at ?? null,
-      archived: Boolean(detail.archived),
       default_branch: detail.default_branch ?? 'main',
     },
-    readme_excerpt: '',
-    release_excerpt: '',
-    files_summary: [],
-    image_notes: [],
-    category_hint: categoryHint,
+    readmeMarkdown,
+    readmePath,
+    readmeLanguage,
+    nativeZhMarkdown,
+    nativeZhPath,
+    categoryHint,
   });
   const inserted = await insertProjectContent(
     db,
@@ -1359,11 +1297,28 @@ export async function importFallbackRepo(
       repoId: upserted.id,
       sourceFingerprint: `github-live:${detail.id}:${now}`,
       status: 'draft',
-      modelId: 'template-v1',
-      promptVersion: PROMPT_VERSION,
+      modelId: PROJECT_EXTRACTION_VERSION,
+      promptVersion: PROJECT_EXTRACTION_VERSION,
       schemaVersion: SCHEMA_VERSION,
-      content: template.normalized,
+      content: {
+        title_zh: extracted.title,
+        tagline_zh: extracted.tagline,
+        summary_zh: extracted.summary,
+        features: extracted.features,
+        highlights: extracted.highlights,
+        use_cases: extracted.useCases,
+        audience: extracted.audience,
+        tech_stack: extracted.techStack,
+        category: extracted.category,
+        category_slug: extracted.categorySlug,
+        topics: extracted.topics,
+        reason_zh: '',
+        value_evidence: [],
+        confidence: extracted.confidence,
+      },
       generatedAt: now,
+      generationMode: 'rules',
+      extractionMeta: extracted.meta as unknown as Record<string, unknown>,
     },
     now,
   );

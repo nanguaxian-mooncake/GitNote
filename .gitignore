@@ -21,6 +21,7 @@ research/research.zip
 **/rollback/
 
 # Dependencies and build outputs
+**/.tmp/
 **/node_modules/
 **/.wrangler/
 **/.data/

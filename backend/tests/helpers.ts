@@ -7,7 +7,6 @@ import type { EngineDeps, ImageProbeOk } from '../packages/adapters/src/pipeline
 import { GitHubClient, GitHubError } from '../packages/adapters/src/github.ts';
 import type { GitHubPublicEvent } from '../packages/adapters/src/github.ts';
 import type { ContributorsPayload, ReadmePayload } from '../packages/adapters/src/github.ts';
-import { MockAiProvider } from '../packages/adapters/src/ai.ts';
 import type { GitHubContributor, GitHubRelease, GitHubRepo, SearchResultItem } from '../packages/domain/src/types.ts';
 
 export const FIXED_NOW = Date.UTC(2026, 11, 28, 3, 0, 0);
@@ -292,19 +291,25 @@ export function makeAiOutput(input: { repo: { full_name: string; language: strin
   };
 }
 
-export function makeMockAi(overrides?: Record<string, unknown>, overrideFn?: (input: Parameters<typeof makeAiOutput>[0]) => Record<string, unknown>): MockAiProvider {
-  return new MockAiProvider(async (input) => (overrideFn ? overrideFn(input) : makeAiOutput(input, overrides)));
+export function makeMockAi(_overrides?: Record<string, unknown>, _overrideFn?: (input: { repo: { full_name: string; language: string | null; topics: string[] } }) => Record<string, unknown>): { id: string; modelId: string; generate: () => Promise<never> } {
+  return {
+    id: 'mock-ai-disabled',
+    modelId: 'mock-v1',
+    async generate(): Promise<never> {
+      throw new Error('Official server AI has been removed; tests should not call a provider');
+    },
+  };
 }
 
-export function makeDeps(github: MockGitHub, providers: EngineDeps['providers'], overrides: Partial<EngineDeps> = {}): EngineDeps {
+export function makeDeps(github: MockGitHub, providersOrOverrides?: unknown, overrides: Partial<EngineDeps> = {}): EngineDeps {
   let currentNow = FIXED_NOW;
+  const opts = Array.isArray(providersOrOverrides) || !providersOrOverrides ? overrides : (providersOrOverrides as Partial<EngineDeps>);
   return {
     github: github.asClient(),
-    providers,
     now: () => currentNow,
-    config: { aiDailyBudgetMicros: 500_000, aiDailyMaxRequests: 60, autoApproveMinConfidence: 0.7, maxImagesPerRepo: 5 },
+    config: { autoApproveMinConfidence: 0.7, maxImagesPerRepo: 5, ...(opts.config ?? {}) },
     log: () => {},
-    ...overrides,
+    ...opts,
   };
 }
 

@@ -1,79 +1,21 @@
 # GitNote 本地开发环境变量示例
 # 复制为 .dev.vars 后填写真实值（已被 .gitignore 忽略，切勿提交或写入 Android APK）。
 # - Node CLI: 放在 backend/.dev.vars（或 backend/.env）
-# - API Worker 本地 wrangler dev: 放在 apps/api-worker/.dev.vars（ENGINE_SECRET；如本地测试 SiliconFlow 翻译，另加 SILICONFLOW_API_KEY）
+# - API Worker 本地 wrangler dev: 放在 apps/api-worker/.dev.vars
 # - Engine Worker 本地 wrangler dev: 放在 apps/engine-worker/.dev.vars
 # 生产环境使用 `wrangler secret put <NAME>` 设置，不要写进 wrangler.jsonc 的 vars。
+# GitNote 不再提供官方 AI 服务与共享额度；所有 AI 功能由用户在 Android 端配置自己的 API（BYOK）。
 
-# --- GitHub（可选；仅 Engine Worker / CLI 需要）---
+# --- GitHub（可选；仅 Engine Worker / CLI / 实时搜索需要）---
 # 未配置时使用未认证配额：core 60 次/小时、search 10 次/分钟。
 # 配置后提升至 core 5000 次/小时、search 30 次/分钟（需自行确认遵守 GitHub API 条款）。
 GITHUB_TOKEN=
 # GITHUB_API_BASE=https://api.github.com
 
-# --- AI 主通道：硅基流动 SiliconFlow（仅服务端；免费模型白名单）---
-# 获取新版 Key（旧版 2026-12-09 20:00 前创建的 Key 将于 2027-01-01 失效）：
-#   https://cloud.siliconflow.cn/account/ak
-# 本地写入本文件（已 .gitignore）；生产使用 wrangler secret put，不要写进仓库/Android/wrangler.jsonc。
-# 生产：npx wrangler secret put SILICONFLOW_API_KEY -c apps/api-worker/wrangler.jsonc
-SILICONFLOW_API_KEY=
-# SILICONFLOW_BASE_URL=https://api.siliconflow.cn/v1
-# 仅允许官方标价免费的模型；同名 Pro/ 版本收费，已在服务端白名单之外，无法启用。
-SILICONFLOW_TRANSLATE_MODEL=tencent/Hunyuan-MT-7B
-SILICONFLOW_EMBED_MODEL=BAAI/bge-m3
-SILICONFLOW_RERANK_MODEL=BAAI/bge-reranker-v2-m3
-SILICONFLOW_TIMEOUT_MS=45000
-SILICONFLOW_MAX_RETRIES=1     # 仅网络/5xx 有界重试；429/超时不自动重试
-
-# --- AI 费用与功能开关（默认只能调用免费模型）---
-AI_PROVIDER=auto              # auto | siliconflow | workers_ai；deepseek 需显式授权
-AI_ENABLED=1                  # 0 关闭全部 AI；已有翻译缓存仍可读取
-AI_ALLOW_PAID_MODELS=0        # 默认 0：收费模型禁止调用；未知价格模型永远禁止
-AI_README_TRANSLATE_ENABLED=1
-AI_CONTENT_ENABLED=1
-AI_EMBEDDING_ENABLED=0        # BGE-M3 默认关闭；完成真实质量评估后再按需开启
-AI_RERANK_ENABLED=0           # Reranker 默认关闭；只有对比测试改善推荐质量才启用
-AI_SIMILARITY_ENABLED=0       # 相似项目语义排序默认关闭；保持现有规则推荐
-AI_DAILY_MAX_REQUESTS=200
-AI_DAILY_MAX_TOKENS=300000
-AI_README_TRANSLATE_DAILY_REQUESTS=120
-AI_README_TRANSLATE_DAILY_TOKENS=150000
-AI_CONTENT_DAILY_REQUESTS=60
-AI_EMBEDDING_DAILY_REQUESTS=200
-AI_EMBEDDING_DAILY_TOKENS=100000
-AI_RERANK_DAILY_REQUESTS=100
-AI_RERANK_DAILY_TOKENS=100000
-AI_MAX_CONCURRENCY=2
-AI_MAX_INPUT_CHARS=8000
-AI_CIRCUIT_FAILURE_THRESHOLD=3
-AI_CIRCUIT_COOLDOWN_SECONDS=60
-
-# --- AI 旧通道：DeepSeek（收费，默认禁用；仅显式 AI_PROVIDER=deepseek + AI_ALLOW_PAID_MODELS=1）---
-DEEPSEEK_API_KEY=
-DEEPSEEK_MODEL=deepseek-flash
-# DEEPSEEK_BASE_URL=https://api.deepseek.com
-
-# --- AI 旧通道：Cloudflare Workers AI（无 SiliconFlow Key 时的既有兜底）---
-# 在 Worker 内优先使用 AI binding（如已绑定）；否则使用以下 REST 凭据。
-# CLOUDFLARE_ACCOUNT_ID=
-# CLOUDFLARE_API_TOKEN=
-# WORKERS_AI_MODEL=@cf/qwen/qwen3.8-27b
-# 注意：Workers AI 免费计划有每日 10,000 neurons 配额，不是永久免费无限调用。
-
-# --- AI 预算与自动发布护栏 ---
-AI_DAILY_BUDGET_MICROS=500000 # $0.50/天（仅旧 DeepSeek 通道预算估算）
-AUTO_APPROVE_MIN_CONFIDENCE=0.7
-MAX_IMAGES_PER_REPO=5
-
 # --- 内部运维接口（/internal/*）---
 # 未配置时内部接口一律 403。API Worker 与 Engine Worker 可共用同一随机密钥。
 ENGINE_SECRET=
 
-# 用户自定义 API Key 服务端加密密钥（至少 16 位，建议 32 字节随机值；缺失时用户 Key 配置接口返回 503，不会明文保存）
-# 生成：node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-# 生产：npx wrangler secret put AI_KEY_ENCRYPTION_SECRET -c apps/api-worker/wrangler.jsonc
-AI_KEY_ENCRYPTION_SECRET=
-# 每用户免费翻译护栏（仅使用免费白名单模型）
-AI_USER_DAILY_MAX_REQUESTS=60
-AI_USER_DAILY_MAX_TOKENS=60000
-AI_USER_MAX_CONCURRENCY=1
+# --- 规则提取与采集配置 ---
+AUTO_APPROVE_MIN_CONFIDENCE=0.7
+MAX_IMAGES_PER_REPO=5

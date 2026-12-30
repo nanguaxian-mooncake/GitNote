@@ -308,6 +308,7 @@ data class RepoDetailDto(
     val readme: ReadmeMetaDto? = null,
     val viewer: ViewerDto = ViewerDto(),
     val similar: List<CardDto> = emptyList(),
+    @SerialName("featured_sources") val featuredSources: List<FeaturedSourceRefDto> = emptyList(),
 )
 
 @Serializable
@@ -347,6 +348,8 @@ data class ReadmeTranslationDto(
     @SerialName("chunks_translated") val chunksTranslated: Int = 0,
     @SerialName("chunks_total") val chunksTotal: Int = 0,
     @SerialName("strategy_version") val strategyVersion: String? = null,
+    @SerialName("job_id") val jobId: String? = null,
+    @SerialName("translation_state") val translationState: String? = null,
 )
 
 @Serializable
@@ -367,6 +370,8 @@ data class ReadmeDto(
     val display: ReadmeDisplayDto? = null,
     val translation: ReadmeTranslationDto? = null,
     val retryable: Boolean = false,
+    @SerialName("job_id") val jobId: String? = null,
+    @SerialName("translation_state") val translationState: String? = null,
 )
 
 @Serializable
@@ -533,6 +538,122 @@ data class BookmarkResult(
     @SerialName("collection_ids") val collectionIds: List<String> = emptyList(),
 )
 
+@Serializable
+data class FeaturedAttributionDto(
+    val provider: String = "",
+    val name: String = "",
+    val url: String = "",
+    val notice: String = "",
+)
+
+@Serializable
+data class FeaturedSourceStatDto(
+    val kind: String,
+    val name: String = "",
+    @SerialName("collections_count") val collectionsCount: Int = 0,
+    @SerialName("entries_count") val entriesCount: Int = 0,
+    @SerialName("resolved_entries") val resolvedEntries: Int = 0,
+    @SerialName("pending_entries") val pendingEntries: Int = 0,
+    @SerialName("distinct_repos") val distinctRepos: Int = 0,
+    @SerialName("latest_published_at") val latestPublishedAt: String? = null,
+    @SerialName("latest_issue_number") val latestIssueNumber: Int? = null,
+)
+
+@Serializable
+data class FeaturedSyncStateDto(
+    @SerialName("source_kind") val sourceKind: String = "",
+    val status: String = "idle",
+    @SerialName("last_run_at") val lastRunAt: String? = null,
+    @SerialName("last_success_at") val lastSuccessAt: String? = null,
+    @SerialName("last_error") val lastError: String? = null,
+    @SerialName("consecutive_failures") val consecutiveFailures: Int = 0,
+    @SerialName("next_run_at") val nextRunAt: String? = null,
+)
+
+@Serializable
+data class FeaturedMetaDto(
+    val attribution: FeaturedAttributionDto = FeaturedAttributionDto(),
+    val sources: List<FeaturedSourceStatDto> = emptyList(),
+    @SerialName("total_collections") val totalCollections: Int = 0,
+    @SerialName("total_entries") val totalEntries: Int = 0,
+    @SerialName("total_resolved_entries") val totalResolvedEntries: Int = 0,
+    @SerialName("distinct_repos") val distinctRepos: Int = 0,
+    @SerialName("pending_repos") val pendingRepos: Int = 0,
+    @SerialName("latest_success_at") val latestSuccessAt: String? = null,
+    val sync: Map<String, FeaturedSyncStateDto> = emptyMap(),
+)
+
+@Serializable
+data class FeaturedCollectionSummaryDto(
+    val id: String,
+    val provider: String = "hellogithub",
+    @SerialName("source_kind") val sourceKind: String,
+    @SerialName("source_name") val sourceName: String = "",
+    @SerialName("external_id") val externalId: String = "",
+    val title: String,
+    val url: String = "",
+    @SerialName("issue_number") val issueNumber: Int? = null,
+    @SerialName("published_at") val publishedAt: String? = null,
+    val author: String? = null,
+    @SerialName("entries_count") val entriesCount: Int = 0,
+    @SerialName("resolved_count") val resolvedCount: Int = 0,
+    @SerialName("pending_count") val pendingCount: Int = 0,
+)
+
+@Serializable
+data class FeaturedCollectionsData(
+    val items: List<FeaturedCollectionSummaryDto> = emptyList(),
+)
+
+@Serializable
+data class FeaturedSourceRefDto(
+    @SerialName("source_kind") val sourceKind: String,
+    @SerialName("source_name") val sourceName: String = "",
+    val title: String = "",
+    val url: String = "",
+    @SerialName("issue_number") val issueNumber: Int? = null,
+    @SerialName("published_at") val publishedAt: String? = null,
+    @SerialName("source_category") val sourceCategory: String? = null,
+    @SerialName("collection_id") val collectionId: String? = null,
+)
+
+@Serializable
+data class FeaturedEntryDto(
+    val card: CardDto,
+    val source: FeaturedSourceRefDto,
+    val sources: List<FeaturedSourceRefDto> = emptyList(),
+)
+
+@Serializable
+data class FeaturedCollectionGroupDto(
+    val id: String,
+    val provider: String = "hellogithub",
+    @SerialName("source_kind") val sourceKind: String,
+    @SerialName("source_name") val sourceName: String = "",
+    val title: String,
+    val url: String = "",
+    @SerialName("issue_number") val issueNumber: Int? = null,
+    @SerialName("published_at") val publishedAt: String? = null,
+    val author: String? = null,
+    @SerialName("entries_count") val entriesCount: Int = 0,
+    @SerialName("resolved_count") val resolvedCount: Int = 0,
+    @SerialName("pending_count") val pendingCount: Int = 0,
+    val items: List<FeaturedEntryDto> = emptyList(),
+)
+
+@Serializable
+data class FeaturedFeedData(
+    val collections: List<FeaturedCollectionGroupDto> = emptyList(),
+    val attribution: FeaturedAttributionDto = FeaturedAttributionDto(),
+)
+
+data class FeaturedFeedPage(
+    val collections: List<FeaturedCollectionGroupDto>,
+    val attribution: FeaturedAttributionDto = FeaturedAttributionDto(),
+    val cursor: String? = null,
+    val hasMore: Boolean = false,
+)
+
 data class BrowsingHistoryEntry(
     val repoId: String,
     val fullName: String,
@@ -557,24 +678,4 @@ data class PendingEvent(
 data class SearchHistoryEntry(
     val query: String,
     val searchedAt: Long,
-)
-
-@Serializable
-data class AiKeyStatusDto(
-    val configured: Boolean = false,
-    val provider: String = "siliconflow",
-    @SerialName("model_id") val modelId: String = "",
-    val status: String = "none",
-    @SerialName("key_hint") val keyHint: String? = null,
-    @SerialName("last_verified_at") val lastVerifiedAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null,
-    @SerialName("encryption_ready") val encryptionReady: Boolean = false,
-    @SerialName("free_only") val freeOnly: Boolean = true,
-    @SerialName("daily_request_limit") val dailyRequestLimit: Int = 0,
-    @SerialName("daily_token_limit") val dailyTokenLimit: Int = 0,
-)
-
-@Serializable
-data class AiKeyPut(
-    @SerialName("api_key") val apiKey: String,
 )

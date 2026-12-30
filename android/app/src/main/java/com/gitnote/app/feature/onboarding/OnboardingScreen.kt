@@ -264,7 +264,7 @@ fun OnboardingScreen() {
                 "· 服务端数据：匿名账号昵称、收藏夹与收藏、喜欢、关注、兴趣偏好及最近行为事件（如开启统计）；用于同步与推荐。\n\n" +
                 "· 第三方内容：项目封面、README 摘要与 Release 信息来自 GitHub/项目页面，仅作为不可信文本与图片展示，不执行脚本。\n\n" +
                 "· 删除数据：「我的 - 清除全部个人数据」会调用 DELETE /v1/me 删除服务端匿名档案并清空本机数据。\n\n" +
-                "· 密钥安全：GitHub Token 与 AI API Key 仅保存在服务端，不会写入 APK。",
+                "· 密钥与 AI 安全：GitHub Token 与官方服务端密钥不会写入 APK；GitNote 不提供官方 AI 密钥或共享额度，用户自行配置的 AI API 地址、模型与 Key 仅保存在本机应用私有存储（Android Keystore 加密），请勿在公共设备保存长期密钥。",
             actions = persistentListOf(
                 MochiDialogAction(label = "知道了", role = MochiDialogActionRole.Primary, onClick = { showPrivacyDetail = false }),
             ),

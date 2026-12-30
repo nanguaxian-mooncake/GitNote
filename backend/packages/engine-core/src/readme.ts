@@ -283,28 +283,115 @@ export function isChineseReadme(markdown: string): boolean {
 }
 
 const NATIVE_CHINESE_CANDIDATES = [
-  /^readme[._-]?zh(?:[-_.]?(?:cn|hans|chinese))?\.(?:md|markdown|mdown|txt)$/i,
-  /^readme[._-]?(?:cn|hans|chinese)\.(?:md|markdown|mdown|txt)$/i,
+  /^readme[._-]?zh(?:[-_.]?(?:cn|hans|hant|tw|hk|mo|sg|chinese))?\.(?:md|markdown|mdown|txt)$/i,
+  /^readme[._-]?(?:cn|hans|hant|chinese)\.(?:md|markdown|mdown|txt)$/i,
   /^readme\.chinese\.(?:md|markdown)$/i,
-  /(^|\/)docs\/readme[._-]?zh(?:[-_.]?(?:cn|hans))?\.(?:md|markdown)$/i,
 ];
+
+function isChineseReadmePath(path: string): boolean {
+  const fileName = path.toLowerCase().split('/').pop() ?? path.toLowerCase();
+  return NATIVE_CHINESE_CANDIDATES.some((pattern) => pattern.test(fileName));
+}
 
 /** Pick a native Chinese README path from repository file paths, preferring root-level files. */
 export function pickNativeChineseReadmePath(paths: string[]): string | null {
   const normalized = paths
     .map((path) => path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, ''))
-    .filter((path) => path.length > 0 && path.length < 120);
+    .filter((path) => path.length > 0 && path.length < 160);
   const matches: { path: string; score: number; index: number }[] = [];
   normalized.forEach((path, index) => {
     const lower = path.toLowerCase();
     const fileName = lower.split('/').pop() ?? lower;
-    if (!NATIVE_CHINESE_CANDIDATES.some((pattern) => pattern.test(fileName) || pattern.test(lower))) return;
+    if (!isChineseReadmePath(lower)) return;
     const depth = lower.split('/').length - 1;
-    const hasRegion = /zh[-_.]?(cn|hans)/i.test(fileName);
+    const hasRegion = /zh[-_.]?(cn|hans|hant|tw|hk)/i.test(fileName) || /(?:^|[._-])(cn|hans|hant)(?:[._-]|$)/i.test(fileName);
     const hasDot = fileName.includes('.');
     const score = depth * 10 + (hasDot ? 0 : 2) + (hasRegion ? 0 : 1);
     matches.push({ path, score, index });
   });
   matches.sort((a, b) => a.score - b.score || a.index - b.index);
   return matches[0]?.path ?? null;
+}
+
+function normalizeLinkedReadmePath(
+  raw: string,
+  options: { owner?: string; repo?: string; primaryPath?: string | null } = {},
+): string | null {
+  let target = raw.trim();
+  if (!target || target.startsWith('#')) return null;
+  const githubBlob = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/([^/]+)\/(.+)$/i.exec(target);
+  const rawGithub = /^https?:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/i.exec(target);
+  if (githubBlob || rawGithub) {
+    const match = (githubBlob ?? rawGithub)!;
+    if (options.owner && options.repo && (match[1]!.toLowerCase() !== options.owner.toLowerCase() || match[2]!.toLowerCase() !== options.repo.toLowerCase())) {
+      return null;
+    }
+    target = match[4]!;
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('//')) {
+    return null;
+  } else {
+    target = target.split('#')[0]!.split('?')[0]!.trim();
+    if (!target) return null;
+    try {
+      target = decodeURIComponent(target);
+    } catch {
+      // Keep the raw path when it contains invalid escapes.
+    }
+    target = target.replace(/\\/g, '/');
+    if (!target.startsWith('/')) {
+      const baseDir = (options.primaryPath ?? 'README.md')
+        .replace(/\\/g, '/')
+        .split('/')
+        .slice(0, -1)
+        .filter(Boolean)
+        .join('/');
+      target = baseDir ? `${baseDir}/${target}` : target;
+    }
+  }
+  target = target.split('#')[0]!.split('?')[0]!.trim().replace(/^\/+/, '');
+  if (!target || !/\.(?:md|markdown|mdown|txt)$/i.test(target)) return null;
+  const segments: string[] = [];
+  for (const part of target.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (segments.length === 0) return null;
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+  const normalized = segments.join('/');
+  if (!normalized || normalized.length >= 160) return null;
+  return normalized;
+}
+
+/**
+ * Find repository-relative Chinese README paths referenced from the primary README,
+ * covering layouts such as `[中文](/support/readme/README_ZH.md)`.
+ */
+export function extractChineseReadmeLinkPaths(
+  markdown: string,
+  options: { owner?: string; repo?: string; primaryPath?: string | null } = {},
+): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const push = (label: string, target: string): void => {
+    const looksChineseLabel = /中文|简体|繁體|繁体|汉语|漢語|chinese/i.test(label);
+    const stripped = target.split('#')[0]!.split('?')[0]!.trim();
+    const looksChineseTarget = isChineseReadmePath(stripped.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase());
+    if (!looksChineseLabel && !looksChineseTarget) return;
+    const normalized = normalizeLinkedReadmePath(target, options);
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    found.push(normalized);
+  };
+  const markdownLink = /\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
+  for (const match of markdown.matchAll(markdownLink)) {
+    push(match[1] ?? '', match[2] ?? '');
+  }
+  const htmlLink = /<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  for (const match of markdown.matchAll(htmlLink)) {
+    push(match[2]?.replace(/<[^>]+>/g, ' ') ?? '', match[1] ?? '');
+  }
+  return found;
 }

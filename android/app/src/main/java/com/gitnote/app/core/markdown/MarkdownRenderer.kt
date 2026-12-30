@@ -567,7 +567,7 @@ private fun resolveImageForDisplay(
     val container = LocalAppContainer.current
     val resolved = remember(rawUrl, owner, repo, branch, baseDir) {
         val url = MarkdownUrls.resolveImage(rawUrl, owner, repo, branch, baseDir)
-        if (url != null && url.startsWith("http")) url else container.repository.resolveUrl(url)
+        container.repository.resolveImageUrl(url)
     }
     return resolved
 }
@@ -627,8 +627,11 @@ private fun MarkdownImageView(
     var failed by remember(resolvedUrl) { mutableStateOf(false) }
     LaunchedEffect(resolvedUrl) {
         if (!resolvedUrl.isNullOrBlank()) {
-            delay(15_000)
-            if (!loaded) failed = true
+            delay(25_000)
+            if (!loaded && !failed) {
+                loaded = false
+                failed = true
+            }
         }
     }
     val shape = MochiRoundedRectangle(14.dp)
@@ -652,7 +655,7 @@ private fun MarkdownImageView(
                 ) {
                     MochiLucideIcon("image-off", size = 22.dp, tint = colors.onSurfaceVariant)
                     Text(
-                        text = if (resolvedUrl.isNullOrBlank()) "图片地址无效" else "图片加载失败",
+                        text = if (resolvedUrl.isNullOrBlank()) "图片地址无效" else "图片加载失败，可点击查看原图",
                         style = MochiTheme.textStyles.labelSmall,
                         color = colors.onSurfaceVariant,
                     )

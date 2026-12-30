@@ -6,7 +6,7 @@ import type { SearchResultItem } from '../packages/domain/src/types.ts';
 import { enqueueManualRepo, getLatestQualityScore, getRepositoryByFullName } from '../packages/adapters/src/storage.ts';
 import { processTasks } from '../packages/adapters/src/pipeline.ts';
 import { sha256Hex } from '../packages/domain/src/id.ts';
-import { FIXED_NOW, MockGitHub, makeAiOutput, makeDeps, makeMockAi, makeRepo, setupDb } from './helpers.ts';
+import { FIXED_NOW, MockGitHub, makeDeps, makeRepo, setupDb } from './helpers.ts';
 import type { NodeSqliteD1 } from '../packages/adapters/src/node-sqlite.ts';
 
 interface ApiResponse {
@@ -68,6 +68,7 @@ async function seedPublished(): Promise<Seeded> {
       subscribers_count: 80,
       html_url: 'https://github.com/acme/cli-kit',
     }),
+    readme: '# cli-kit\n\n高效命令行工作流工具，支持插件与脚本。\n\n## Features\n- 插件系统\n- 脚本编排\n',
     ogImage: null,
   });
   github.addFixture({
@@ -84,6 +85,7 @@ async function seedPublished(): Promise<Seeded> {
       subscribers_count: 150,
       html_url: 'https://github.com/acme/chat-llm',
     }),
+    readme: '# chat-llm\n\n本地运行的大模型对话工具，支持知识库。\n\n## Features\n- 本地对话\n- 知识库检索\n',
     ogImage: null,
   });
   github.addFixture({
@@ -101,11 +103,7 @@ async function seedPublished(): Promise<Seeded> {
     }),
     ogImage: null,
   });
-  const provider = makeMockAi(undefined, (input) => {
-    const config = AI_CONFIGS[input.repo.full_name] ?? {};
-    return makeAiOutput(input, config);
-  });
-  const deps = makeDeps(github, [provider]);
+  const deps = makeDeps(github);
   for (const repo of ['acme/notely', 'acme/cli-kit', 'acme/chat-llm', 'acme/lowconf']) {
     await enqueueManualRepo(db, repo, 10, FIXED_NOW);
   }
@@ -113,6 +111,10 @@ async function seedPublished(): Promise<Seeded> {
     const processed = await processTasks(db, deps, { limit: 10 });
     if (processed.processed === 0) break;
   }
+  const lowconfRow = (await getRepositoryByFullName(db, 'acme/lowconf'))!;
+  await db.prepare("UPDATE project_contents SET status = 'draft', reviewed_at = NULL WHERE repo_id = ? AND status = 'approved'").bind(lowconfRow.id).run();
+  await db.prepare('DELETE FROM feed_pool WHERE repo_id = ?').bind(lowconfRow.id).run();
+  await db.prepare('DELETE FROM search_fts WHERE repo_id = ?').bind(lowconfRow.id).run();
   const handler = createApiHandler({ db, env: { APP_ENV: 'test', ENGINE_SECRET: 'test-secret', now: () => FIXED_NOW } });
   const notely = (await getRepositoryByFullName(db, 'acme/notely'))!;
   const cli = (await getRepositoryByFullName(db, 'acme/cli-kit'))!;
@@ -333,10 +335,13 @@ test('API: detail, sub-resources, viewer state, cache headers, and cover SVG', a
   const data = detail.body!.data;
   assert.equal(data.repo_id, ids.notely);
   assert.equal(data.full_name, 'acme/notely');
-  assert.equal(data.content.title_zh, 'notely 轻量笔记工具');
+  assert.equal(data.content.title_zh, 'notely');
   assert.equal(data.content.category, 'Android');
-  assert.equal(data.content.model_id, 'mock-v1');
-  assert.ok(data.content.features.length >= 3);
+  assert.equal(data.content.model_id, 'rules-v1');
+  assert.ok(data.content.highlights.length >= 1);
+  assert.ok(data.content.features.length >= 1);
+  const featureNames = new Set(data.content.features.map((item: { name: string }) => item.name));
+  assert.ok(data.content.highlights.every((item: { name: string }) => !featureNames.has(item.name)));
   assert.ok(data.images.length >= 1);
   assert.equal(data.images[0].url.includes('raw.githubusercontent.com'), true);
   assert.equal(data.releases.length, 3);
@@ -357,7 +362,7 @@ test('API: detail, sub-resources, viewer state, cache headers, and cover SVG', a
   const readme = await call(handler, '/v1/repos/acme/notely/readme');
   assert.equal(readme.status, 200);
   assert.equal(readme.body?.data.html_allowed, false);
-  assert.ok(readme.body?.data.summary_zh.length > 40);
+  assert.ok(readme.body?.data.summary_zh.includes('轻量开源笔记应用'));
   assert.ok(readme.body?.data.excerpt.includes('Notely'));
   const releases = await call(handler, '/v1/repos/acme/notely/releases');
   assert.equal(releases.body?.data.items.length, 3);
@@ -411,7 +416,7 @@ test('API: search supports Chinese bigram FTS, single-char LIKE fallback, filter
   const none = await call(handler, `/v1/search?q=${encodeURIComponent('完全不存在的关键词xyz')}`);
   assert.equal(none.body?.data.items.length, 0);
 
-  const filtered = await call(handler, `/v1/search?q=${encodeURIComponent('工具')}&category=android`);
+  const filtered = await call(handler, `/v1/search?q=${encodeURIComponent('笔记')}&category=android`);
   assert.deepEqual(filtered.body?.data.items.map((item: { repo_id: string }) => item.repo_id), [ids.notely]);
   const minStars = await call(handler, `/v1/search?q=${encodeURIComponent('工具')}&min_stars=2000&sort=stars`);
   const minIds = minStars.body!.data.items.map((item: { repo_id: string }) => item.repo_id);
@@ -788,7 +793,7 @@ test('API: internal endpoints require secret, support review, takedown, enqueue,
   assert.equal(metrics.body?.data.feed_pool_count, 3);
   assert.equal(metrics.body?.data.approved_content_total, 3);
   assert.equal(metrics.body?.data.draft_queue, 1);
-  assert.ok(metrics.body?.data.ai_usage.requests >= 3);
+  assert.equal(metrics.body?.data.ai_usage.requests, 0);
 
   const queue = await call(handler, '/internal/content/queue?status=draft', { headers: internal });
   assert.equal(queue.status, 200);

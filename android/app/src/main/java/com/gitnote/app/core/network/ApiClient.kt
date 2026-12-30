@@ -3,8 +3,6 @@ package com.gitnote.app.core.network
 import com.gitnote.app.BuildConfig
 import com.gitnote.app.core.datastore.SettingsStore
 import com.gitnote.app.core.datastore.TokenStore
-import com.gitnote.app.core.model.AiKeyPut
-import com.gitnote.app.core.model.AiKeyStatusDto
 import com.gitnote.app.core.model.ApiErrorBody
 import com.gitnote.app.core.model.AppUpdateDto
 import com.gitnote.app.core.model.AuthData
@@ -23,6 +21,11 @@ import com.gitnote.app.core.model.DeletedData
 import com.gitnote.app.core.model.DisplayNamePatch
 import com.gitnote.app.core.model.FeedChannel
 import com.gitnote.app.core.model.FeedPageData
+import com.gitnote.app.core.model.FeaturedCollectionSummaryDto
+import com.gitnote.app.core.model.FeaturedCollectionsData
+import com.gitnote.app.core.model.FeaturedFeedData
+import com.gitnote.app.core.model.FeaturedFeedPage
+import com.gitnote.app.core.model.FeaturedMetaDto
 import com.gitnote.app.core.model.FollowResult
 import com.gitnote.app.core.model.HomeFeedData
 import com.gitnote.app.core.model.HomeFeedPage
@@ -137,6 +140,11 @@ class ApiClient(
             raw.startsWith("/") -> baseUrl + raw
             else -> "$baseUrl/$raw"
         }
+    }
+
+    fun resolveImageUrl(raw: String?): String? {
+        val resolved = resolveUrl(raw) ?: return null
+        return ImageProxyPolicy.proxyUrl(baseUrl, resolved)
     }
 
     // ---- auth ----
@@ -302,22 +310,77 @@ class ApiClient(
         )
     }
 
+    // ---- featured channel (HelloGitHub) ----
+
+    suspend fun featuredMeta(): ApiResult<FeaturedMetaDto> {
+        return request(FeaturedMetaDto.serializer(), "GET", "/v1/featured/meta", authenticated = false)
+    }
+
+    suspend fun featuredCollections(source: String, limit: Int = 200): ApiResult<List<FeaturedCollectionSummaryDto>> {
+        return when (
+            val result = request(
+                FeaturedCollectionsData.serializer(),
+                "GET",
+                "/v1/featured/collections",
+                query = mapOf("source" to source, "limit" to limit.toString()),
+                authenticated = false,
+            )
+        ) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(result.value.items)
+        }
+    }
+
+    suspend fun featuredFeed(
+        source: String,
+        collection: String? = null,
+        cursor: String? = null,
+        limit: Int = 6,
+    ): ApiResult<FeaturedFeedPage> {
+        return when (
+            val result = requestEnvelope(
+                FeaturedFeedData.serializer(),
+                "GET",
+                "/v1/featured/feed",
+                query = mapOf(
+                    "source" to source,
+                    "collection" to collection,
+                    "cursor" to cursor,
+                    "limit" to limit.toString(),
+                ),
+                authenticated = false,
+            )
+        ) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(
+                FeaturedFeedPage(
+                    collections = result.value.data.collections,
+                    attribution = result.value.data.attribution,
+                    cursor = result.value.meta.cursor,
+                    hasMore = result.value.meta.hasMore ?: false,
+                ),
+            )
+        }
+    }
+
     // ---- detail ----
 
     suspend fun detail(owner: String, name: String): ApiResult<RepoDetailDto> {
         return request(RepoDetailDto.serializer(), "GET", "/v1/repos/$owner/$name", authenticated = true)
     }
 
-    suspend fun readme(owner: String, name: String, lang: String? = "zh", retry: Boolean = false): ApiResult<ReadmeDto> {
+    suspend fun readme(
+        owner: String,
+        name: String,
+        lang: String? = "zh",
+    ): ApiResult<ReadmeDto> {
         return request(
             ReadmeDto.serializer(),
             "GET",
             "/v1/repos/$owner/$name/readme",
-            query = mapOf(
-                "lang" to lang,
-                "retry" to if (retry) "1" else null,
-            ),
+            query = mapOf("lang" to lang),
             authenticated = false,
+            optionalAuth = true,
         )
     }
 
@@ -338,17 +401,6 @@ class ApiClient(
     }
 
     suspend fun deleteAccount(): ApiResult<DeletedData> = request(DeletedData.serializer(), "DELETE", "/v1/me")
-
-    suspend fun aiKeyStatus(): ApiResult<AiKeyStatusDto> =
-        request(AiKeyStatusDto.serializer(), "GET", "/v1/me/ai-key")
-
-    suspend fun putAiKey(apiKey: String): ApiResult<AiKeyStatusDto> {
-        val body = json.encodeToString(AiKeyPut(apiKey))
-        return request(AiKeyStatusDto.serializer(), "PUT", "/v1/me/ai-key", body = body)
-    }
-
-    suspend fun deleteAiKey(): ApiResult<AiKeyStatusDto> =
-        request(AiKeyStatusDto.serializer(), "DELETE", "/v1/me/ai-key")
 
     suspend fun preferences(): ApiResult<PreferencesDto> = request(PreferencesDto.serializer(), "GET", "/v1/me/preferences")
 
@@ -454,8 +506,13 @@ class ApiClient(
         query: Map<String, String?> = emptyMap(),
         body: String? = null,
         authenticated: Boolean = true,
+        optionalAuth: Boolean = false,
     ): ApiResult<T> {
-        val rawResult = if (authenticated) performAuthenticated(method, path, query, body) else executeRaw(method, path, query, body, token = null)
+        val rawResult = when {
+            optionalAuth -> performOptionalAuth(method, path, query, body)
+            authenticated -> performAuthenticated(method, path, query, body)
+            else -> executeRaw(method, path, query, body, token = null)
+        }
         val raw = when (rawResult) {
             is ApiResult.Failure -> return rawResult
             is ApiResult.Success -> rawResult.value
@@ -521,6 +578,21 @@ class ApiClient(
                 ),
             )
         }
+    }
+
+    private suspend fun performOptionalAuth(
+        method: String,
+        path: String,
+        query: Map<String, String?>,
+        body: String?,
+    ): ApiResult<RawResponse> {
+        val token = tokenStore.getToken()
+        if (token.isNullOrBlank()) return executeRaw(method, path, query, body, token = null)
+        val first = executeRaw(method, path, query, body, token)
+        if (first is ApiResult.Success && first.value.status == 401) {
+            return executeRaw(method, path, query, body, token = null)
+        }
+        return first
     }
 
     private suspend fun performAuthenticated(

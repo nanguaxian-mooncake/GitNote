@@ -354,13 +354,13 @@ private fun DetailMediaPager(
         ) {
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { pageIndex ->
                 val image = pages[pageIndex]
-                val url = container.repository.resolveUrl(image.url)
+                val url = container.repository.resolveImageUrl(image.url)
                 var loaded by remember(url) { mutableStateOf(false) }
                 var failed by remember(url) { mutableStateOf(false) }
                 LaunchedEffect(url) {
                     if (!url.isNullOrBlank()) {
-                        delay(12_000)
-                        if (!loaded) {
+                        delay(25_000)
+                        if (!loaded && !failed) {
                             loaded = false
                             failed = true
                         }
@@ -556,7 +556,7 @@ private fun DetailHeader(
                     .background(colors.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                val avatarUrl = LocalAppContainer.current.repository.resolveUrl(detail.owner.avatarUrl)
+                val avatarUrl = LocalAppContainer.current.repository.resolveImageUrl(detail.owner.avatarUrl)
                 if (!avatarUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = avatarUrl,
@@ -636,10 +636,11 @@ private fun DetailSections(
 ) {
     val content = detail.content
     val legacyTemplate = content.modelId?.contains("template", ignoreCase = true) == true && content.promptVersion != "v2"
+    val rulesContent = content.modelId?.startsWith("rules", ignoreCase = true) == true
     val summary = content.summaryZh.trim()
-    val reason = if (legacyTemplate) "" else content.reasonZh.trim()
+    val reason = if (legacyTemplate || rulesContent) "" else content.reasonZh.trim()
     val introTexts = listOfNotNull(summary.takeIf { it.isNotBlank() }, reason.takeIf { it.isNotBlank() })
-    val evidence = if (legacyTemplate) emptyList() else dedupeLines(content.valueEvidence, introTexts)
+    val evidence = if (legacyTemplate || rulesContent) emptyList() else dedupeLines(content.valueEvidence, introTexts)
     val useCases = if (legacyTemplate) emptyList() else dedupeLines(content.useCases, introTexts + evidence)
     val highlights = if (legacyTemplate) emptyList() else dedupeHighlights(content.highlights, introTexts + evidence + useCases)
     val features = if (legacyTemplate) emptyList() else dedupeFeatures(content.features, introTexts + evidence + useCases + highlights.map { "${it.name} ${it.detail}" })
@@ -837,6 +838,29 @@ private fun DetailSections(
             onOpenReadme = onOpenReadme,
         )
 
+        if (detail.featuredSources.isNotEmpty()) {
+            MochiListSection(
+                header = "精选来源收录",
+                footer = "该项目被以下外部精选内容收录。这里只保留来源索引与原文链接，项目信息以 GitHub 官方数据为准。",
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                detail.featuredSources.take(6).forEach { source ->
+                    val subtitle = listOfNotNull(
+                        source.sourceName.takeIf { it.isNotBlank() },
+                        source.issueNumber?.let { "第 $it 期" },
+                        source.sourceCategory?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    MochiListRow(
+                        title = source.title.ifBlank { source.sourceName.ifBlank { "精选来源" } },
+                        subtitle = subtitle.ifBlank { source.url },
+                        leading = { MochiLucideIcon("book-open", size = 18.dp) },
+                        chevron = true,
+                        onClick = { onOpenExternal(source.url, false) },
+                    )
+                }
+            }
+        }
+
         MochiListSection(
             header = "链接与协议",
             footer = "外部链接将在浏览器中打开，GitNote 不会执行项目页面脚本。",
@@ -867,10 +891,15 @@ private fun DetailSections(
         }
 
         if (content.modelId != null || content.generatedAt != null) {
-            val isTemplate = content.modelId?.contains("template", ignoreCase = true) == true
+            val modelId = content.modelId.orEmpty()
+            val label = when {
+                modelId.startsWith("rules") -> "项目介绍由仓库简介与 README 规则整理（不使用 AI）"
+                modelId.contains("template", ignoreCase = true) -> "项目介绍由仓库元数据整理（不使用 AI）"
+                else -> "项目介绍整理自已发布内容，具体以官方仓库为准"
+            }
             Text(
                 text = buildString {
-                    append(if (isTemplate) "项目介绍由仓库元数据整理" else "项目介绍由 AI 辅助整理")
+                    append(label)
                     content.generatedAt?.let { append(" · ${it.take(10)}") }
                 },
                 style = MochiTheme.textStyles.labelSmall,
@@ -986,7 +1015,7 @@ private fun ReadmeEntry(
     val path = detail.readme?.path?.takeIf { it.isNotBlank() } ?: "README.md"
     MochiListSection(
         header = "README 文档",
-        footer = "README 在独立页面中完整展示，优先使用仓库自带中文版本，并可切换原文。",
+        footer = "README 在独立页面中完整展示：优先使用仓库自带原生中文，否则默认展示原文；可选使用你配置的 AI 翻译。",
         modifier = Modifier.fillMaxWidth(),
     ) {
         MochiListRow(
@@ -1441,7 +1470,7 @@ private fun SimilarCard(card: CardDto, onClick: () -> Unit) {
                     modifier = Modifier.fillMaxSize(),
                     shape = coverShape,
                 )
-                val url = container.repository.resolveUrl(card.cover?.url)
+                val url = container.repository.resolveImageUrl(card.cover?.url)
                 val backendGenerated = card.cover?.storageMode == "generated" || card.cover?.url?.startsWith("/v1/covers/") == true
                 if (!backendGenerated && !url.isNullOrBlank()) {
                     AsyncImage(

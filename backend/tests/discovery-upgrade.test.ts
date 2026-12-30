@@ -199,7 +199,7 @@ test('discovery: search finds a brand-new low-star repo, cross-source dedupe wor
   assert.equal(sourceRow.last_error, null);
 });
 
-test('discovery: new low-star emerging repo without AI provider still gets evaluated and template content is non-blocking', async () => {
+test('discovery: new low-star emerging repo without AI provider still gets evaluated and rule content is non-blocking', async () => {
   const db = await setupDb();
   const github = new MockGitHub();
   const fresh = makeRepo({
@@ -221,8 +221,9 @@ test('discovery: new low-star emerging repo without AI provider still gets evalu
   assert.ok(results.some((row) => row.task_type === 'FETCH_REPO' && row.status === 'succeeded'));
   const ai = results.find((row) => row.task_type === 'AI_GENERATE');
   assert.ok(ai);
-  assert.equal(ai!.result?.fallback, true);
-  assert.equal(ai!.result?.model_id, 'template-v1');
+  assert.equal(ai!.result?.fallback, false);
+  assert.equal(ai!.result?.model_id, 'rules-v1');
+  assert.equal(ai!.result?.generation_mode, 'rules');
   const repo = (await getRepositoryByFullName(db, 'fresh/tiny-cli'))!;
   assert.ok(repo.eval_verdict);
   assert.ok(['qualified', 'not_recommended', 'recommended'].includes(repo.candidate_status));

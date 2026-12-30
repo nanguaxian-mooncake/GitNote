@@ -138,7 +138,7 @@ fun RepoCover(
     sharedElement: Boolean = true,
 ) {
     val container = LocalAppContainer.current
-    val imageUrl = container.repository.resolveUrl(card.cover?.url)
+    val imageUrl = container.repository.resolveImageUrl(card.cover?.url)
     val sharedModifier = if (sharedElement) {
         Modifier.mochiNavSharedElement(key = "cover_${card.repoId}", shape = shape)
     } else {

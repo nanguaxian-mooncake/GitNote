@@ -1,5 +1,7 @@
 # ADR-API-ENTRY：零成本后端 API 入口决策
 
+> **架构调整提示（2026-12-29）**：文中涉及官方 AI（Workers AI / SiliconFlow / DeepSeek / 用户服务端 Key / AI Gateway / AI 翻译路由）的描述均为历史记录，已被规则提取 + 客户端 BYOK 架构替代。当前后端不再绑定任何官方 AI 服务；README 只返回原生中文或原文；Android AI 配置仅保存在本机；内容生成使用 `rules-v1` 规则引擎。
+
 - 状态：已采纳（阶段性方案，可替换入口）
 - 日期：2026-12-28
 - 相关文档：[API-ENTRY-ARCHITECTURE.md](./API-ENTRY-ARCHITECTURE.md)

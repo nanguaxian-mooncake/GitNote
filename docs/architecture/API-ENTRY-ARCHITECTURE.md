@@ -1,5 +1,7 @@
 # GitNote 后端 API 入口架构
 
+> **架构调整提示（2026-12-29）**：文中涉及官方 AI（Workers AI / SiliconFlow / DeepSeek / 用户服务端 Key / AI Gateway / AI 翻译路由）的描述均为历史记录，已被规则提取 + 客户端 BYOK 架构替代。当前后端不再绑定任何官方 AI 服务；README 只返回原生中文或原文；Android AI 配置仅保存在本机；内容生成使用 `rules-v1` 规则引擎。
+
 > 最后更新：2026-12-28
 > 适用范围：`backend/`（Cloudflare Workers + D1）与 `android/` 客户端。
 > 决策记录见 [ADR-API-ENTRY.md](./ADR-API-ENTRY.md)。本文是 API 入口、部署、验证、迁移与回滚的运维手册。
@@ -278,6 +280,53 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 | GitHub Release | `v0.2.2`（id `501315119`，https://github.com/wzhdgithub/GitNote/releases/tag/v0.2.2），上传 `app-release.apk`、`app-release.apk.sha256`、`gitnote-update.json`（manifest version_code=4, version_name=0.2.2, min_supported=1, force_update=false）；GitHub asset digest 与本地 SHA-256 一致 |
 | 构建与验证 | `./gradlew assembleRelease` 成功（lintVital 通过）；`apksigner verify --print-certs` 证书一致；`aapt dump badging` 确认 `com.gitnote.app` 0.2.2(4)/minSdk 23/targetSdk 35；生产 `GET /v1/app/version` 返回 0.2.2(4)、12,334,027 字节与正确 SHA-256；`GET /v1/app/download?version_code=4` 完整下载 12,334,027 字节且 SHA-256 一致；公开 manifest 可访问 |
 | 已知限制 | 未在真机执行 0.2.2 安装/升级回归；应用内更新逻辑未改动（沿用 0.2.1 已验证的签名/SHA-256/版本校验流程）；发布前 GitHub API 的只读 Token 权限不足，使用本机已有 repo 权限 GitHub 凭据创建 Release，未将任何凭据写入仓库 |
+
+### 7.7 AI Gateway 与 0.3.1 发布记录（2026-12-29）
+
+| 项目 | 结果 |
+| --- | --- |
+| 远程 D1 迁移 | 应用 `0008_ai_gateway.sql`（19 条语句成功）；迁移前 Time Travel 书签 `00000333-00000124-00005150-ac2c0b85955c5de0501ef744fac03dd6`，关键表 JSON 快照 `.backups/pre-0008-*`；前后核心行数一致（537 仓库 / 406 approved / 19 翻译 / 34 AI 日志 / 1403 任务） |
+| Worker 部署 | API `5fbcc7db-60b7-43dd-8c81-32d847f523e5`（回滚 `9142e6ed-5219-4596-93cc-1242eadbac0b`）；Engine `322d5e1d-6449-4b02-92cc-271a9ace2073`（回滚 `87087bc4-70c4-47bc-a1ca-ea3f7095ae37`）；新增 vars `AI_DAILY_COST_BUDGET_MICROS=500000`、`AI_ANON_TRANSLATE_RATE_PER_MINUTE=60`、`AI_USER_KEY_PUT_RATE_PER_MINUTE=10`、`AI_RETRY_MAX_WAIT_MS=1200`、`AI_JOBS_PER_TICK=2`；付费开关保持 `AI_ALLOW_PAID_MODELS=0` |
+| 生产验证 | 入口 smoke 30/30；`/internal/ai/status` 返回 7 模型/2 翻译候选（均 free）；异步 README 翻译：`elementary/wingpanel` 9.3s、`consulo/consulo` 14.4s、`joranemla/system-prompts-ai-tools` 多分块 1/6 → 2/6 续跑并在 56.7s 完成 3/6 可翻译块；`ai_jobs` / `ai_provider_usage_daily` 正常写入并清理 |
+| Android 0.3.1 | `versionCode=6`、`versionName=0.3.1`；APK 12,366,803 字节，SHA-256 `1f66ba765ab21a12658bd6cc3a21cc2f172ee9e472ac32f121177c2c96a6bf9a`，证书 SHA-256 与 0.3.0 一致；DEX 仅含 `https://gitnote.pwapi.cn`，无开发地址/密钥 |
+| GitHub Release | `v0.3.1`（id `502503359`，https://github.com/wzhdgithub/GitNote/releases/tag/v0.3.1），上传 `app-release.apk`（digest 与本地一致）、`app-release.apk.sha256`、`gitnote-update.json`；生产 `/v1/app/version` 返回 0.3.1(6)，`/v1/app/download?version_code=6` 完整下载哈希一致 |
+| 真机回归 | Redmi K20 Pro 已 `adb install -r` 覆盖升级 0.3.0 → 0.3.1 并启动至首页无崩溃；本次未重复点击应用内更新弹窗（更新校验逻辑未改动，沿用 0.3.0 已验证链路） |
+| 已知事项 | 本次未创建 git commit/未推送代码，变更保留在工作区；Release tag 由 GitHub API 创建在远端 main 当前 HEAD |
+
+### 7.8 原生中文 README 发现修复与回填记录（2026-12-29）
+
+| 项目 | 结果 |
+| --- | --- |
+| 问题与根因 | `localsend/localsend` 等仓库已自带中文 README，但旧发现逻辑只扫描根目录且嵌套匹配受限，导致误走 AI 翻译 |
+| 修复方式 | 解析默认 README 中中文链接/本地化目录与嵌套路径，校验候选文件内容语言，优先简体、跳过仅指路存根，再回退根目录候选；覆盖 `support/readme/README_ZH.md`、`docs/zh-CN/README.md`、`docs/README.zh-CN.md` 等布局 |
+| 生产回填 | 远程 D1 回填 23 个已存储仓库的 `readme_native_zh_path/readme_native_zh_markdown/readme_native_zh_sha256`（仅更新原生中文为空的行） |
+| Worker 部署 | API `5557ab98-73a3-4a7c-b78a-977606fa0d8e`（嵌套修复中间版本 `4d60c687-c7c5-4836-9ba4-be0ccdfdb3ca`）；Engine `7eff4072-fb94-4d6e-9f83-58e0e631757b`（中间版本 `5dfeb50f-3831-4f92-9cbc-548ed8f30b78`）；付费开关保持 `AI_ALLOW_PAID_MODELS=0` |
+| 验证 | `npm run typecheck` 通过，`npm test` 110/110 通过；生产 `localsend/localsend`、`langgenius/dify`、`thtbee/nectarlink`、`supabase/supabase` 的 `GET /v1/repos/{owner}/{repo}/readme?lang=zh` 均返回 `display.source=native_zh`、`translation.status=not_needed`、`display.provider=null` |
+
+
+### 7.9 规则提取 + 客户端 BYOK 与 0.4.0 发布记录（2026-12-30）
+
+| 项目 | 结果 |
+| --- | --- |
+| 远程 D1 迁移 | 应用 `0009_byok_extraction.sql`（新增 `extraction_meta_json`，删除 `user_ai_keys`）；迁移前 Time Travel 书签 `00000351-00000016-00005150-e4a271697f62fb0726b60370b1050065`；快照 `.backups/pre-byok-project_contents.json` |
+| Worker 部署 | API `b2fe7116-f8b3-4754-8408-3466141a60ca`（仅绑定 DB；secrets 仅 `ENGINE_SECRET`、`GITHUB_TOKEN`）；Engine `e4b83ee9-2197-4def-90d4-7b44001a3af4`；已删除旧 secrets `SILICONFLOW_API_KEY`、`AI_KEY_ENCRYPTION_SECRET` 与 Worker 配置中的 AI binding/vars |
+| 生产回填 | 461 条已发布内容全部回填为 `rules-v1`，`extraction_meta_json` 全覆盖，旧模板噪音片段 0 条，旧 `evidence_json` 清空；旧 `/v1/me/ai-key`、`/v1/ai/jobs/*` 返回 404；README `lang=zh` 无原生中文时返回 `client_ai` |
+| Android 0.4.0 | `versionCode=7`、`versionName=0.4.0`；APK 12,448,727 字节，SHA-256 `daf29ee13600b3877c50f4eeed9cda1159c5711f3c91d0a6ec8f7f41c150254a`；证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43` 与 0.3.x 一致；`testDebugUnitTest`（36 项）、`assembleRelease`、`apksigner` 校验通过 |
+| GitHub Release | `v0.4.0`（id `502731932`，https://github.com/wzhdgithub/GitNote/releases/tag/v0.4.0），上传 `app-release.apk`、`app-release.apk.sha256`、`gitnote-update.json`；资产 digest 与本地一致 |
+| 生产验证 | `/v1/app/version` 返回 0.4.0(7)、12,448,727 字节与正确 SHA-256；`/v1/app/download?version_code=7` 完整下载哈希一致；真机 Redmi K20 Pro 覆盖升级 0.3.1 → 0.4.0，验证首页、我的、AI 设置页/模板表单/缺 Key 校验、项目详情页无崩溃 |
+| 已知事项 | 本次未创建 git commit/未推送代码，变更保留在工作区；Release tag 由发布 API 创建在远端 main 当前 HEAD |
+
+
+### 7.10 图片代理与 0.4.1 发布记录（2026-12-30）
+
+| 项目 | 结果 |
+| --- | --- |
+| 图片代理 | API Worker 新增 `GET /v1/image?url=...`：仅允许 GitHub 图片域名（含 `githubusercontent.com`/`githubassets.com`/`opengraph.githubassets.com` 等），拒绝 HTTP/认证信息/非白名单域名；逐跳校验重定向、仅返回 `image/*`、限制 15MB 与 15s 超时；API Worker 部署版本 `2296d9d4-27b0-46f1-ad6b-3b7de4d2d78c` |
+| Android UI 修复 | AI 设置表单改为单列 temperature/max_tokens、按钮自适应且不截断、移除字数计数；浏览历史清理旧模板标题并展示分类/摘要/Star/时间/首字母图标；Coil 启用 HTTP/磁盘缓存、超时重试与淡入，README/详情图片使用代理并 25s 超时提示 |
+| Android 0.4.1 | `versionCode=8`、`versionName=0.4.1`；APK 12,448,712 字节，SHA-256 `71499ee60a8aeb47c533467da96b9a2f1529ed09ea1f3eef7e8daf11ffa6dddf`；证书 SHA-256 与 0.4.0 一致；`testDebugUnitTest` 38 项、`assembleRelease`、`apksigner` 校验通过 |
+| GitHub Release | `v0.4.1`（id `502779219`，https://github.com/nanguaxian-mooncake/GitNote/releases/tag/v0.4.1），上传 APK/SHA-256/`gitnote-update.json`；资产 digest 与本地一致 |
+| 生产验证 | `/v1/app/version` 返回 0.4.1(8)、12,448,712 字节与正确 SHA-256；真机 Redmi K20 Pro 覆盖安装验证首页图片、AI 设置表单、浏览历史、README 图片，均正常显示 |
+| 已知事项 | 本次未创建 git commit/未推送代码，变更保留在工作区；Release tag 由发布 API 创建在远端 main 当前 HEAD；GitHub 仓库规范 URL 为 `nanguaxian-mooncake/GitNote`（旧路径 `wzhdgithub/GitNote` 自动重定向） |
 
 ## 8. 中国网络测试记录（2026-12-28）
 

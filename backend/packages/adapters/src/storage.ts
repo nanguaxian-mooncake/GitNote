@@ -707,6 +707,10 @@ export interface ContentRow {
   generated_at: number | null;
   reviewed_at: number | null;
   review_note: string | null;
+  generation_mode?: string;
+  degraded?: number;
+  fallback_reason?: string | null;
+  extraction_meta_json?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -737,6 +741,10 @@ export async function insertProjectContent(
     tokensOut?: number;
     costMicros?: number;
     generatedAt?: number;
+    generationMode?: 'ai' | 'template' | 'rules';
+    degraded?: boolean;
+    fallbackReason?: string | null;
+    extractionMeta?: Record<string, unknown> | null;
   },
   now: number = nowMs(),
 ): Promise<{ id: string; version: number }> {
@@ -750,8 +758,9 @@ export async function insertProjectContent(
     .prepare(
       `INSERT INTO project_contents (id, repo_id, content_version, source_fingerprint, model_id, prompt_version, schema_version, status, title_zh, tagline_zh, summary_zh,
         features_json, highlights_json, use_cases_json, audience_json, tech_stack_json, category_slug, topics_json, reason_zh, value_score, presentation_score,
-        confidence, evidence_json, tokens_in, tokens_out, cost_micros, generated_at, reviewed_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        confidence, evidence_json, tokens_in, tokens_out, cost_micros, generated_at, reviewed_at, created_at, updated_at,
+        generation_mode, degraded, fallback_reason, extraction_meta_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id, input.repoId, version, input.sourceFingerprint, input.modelId, input.promptVersion, input.schemaVersion ?? 'v1', input.status,
@@ -760,6 +769,8 @@ export async function insertProjectContent(
       JSON.stringify(input.content.topics), input.content.reason_zh, null, null, input.content.confidence,
       JSON.stringify(input.content.value_evidence), input.tokensIn ?? 0, input.tokensOut ?? 0, input.costMicros ?? 0, input.generatedAt ?? now,
       input.status === 'approved' ? now : null, now, now,
+      input.generationMode ?? 'ai', input.degraded ? 1 : 0, input.fallbackReason ?? null,
+      input.extractionMeta ? JSON.stringify(input.extractionMeta) : null,
     )
     .run();
   return { id, version };
@@ -950,18 +961,27 @@ export async function reapExpiredTasks(db: Db, now: number = nowMs(), leaseMs: n
   return count;
 }
 
-export async function claimTask(db: Db, now: number = nowMs(), leaseMs: number = TASK_LEASE_MS): Promise<TaskRow | null> {
+export async function claimTask(
+  db: Db,
+  now: number = nowMs(),
+  leaseMs: number = TASK_LEASE_MS,
+  options: { excludeTaskTypes?: string[] } = {},
+): Promise<TaskRow | null> {
+  const exclude = [...new Set((options.excludeTaskTypes ?? []).filter(Boolean))];
+  const excludeSql = exclude.length > 0 ? `AND task_type NOT IN (${exclude.map(() => '?').join(',')})` : '';
+  const params: unknown[] = [now + leaseMs, now, now];
+  if (exclude.length > 0) params.push(...exclude);
   const row = await db
     .prepare(
       `UPDATE collection_tasks
        SET status = 'running', attempts = attempts + 1, lease_until = ?, started_at = ?, finished_at = NULL
        WHERE id = (
-         SELECT id FROM collection_tasks WHERE status = 'pending' AND run_after <= ?
+         SELECT id FROM collection_tasks WHERE status = 'pending' AND run_after <= ? ${excludeSql}
          ORDER BY priority DESC, run_after ASC, created_at ASC LIMIT 1
        ) AND status = 'pending'
        RETURNING *`,
     )
-    .bind(now + leaseMs, now, now)
+    .bind(...params)
     .first<TaskRow>();
   return row ?? null;
 }
@@ -1960,6 +1980,15 @@ export async function runCleanup(db: Db, now: number = nowMs()): Promise<Record<
     db.prepare('DELETE FROM github_search_items WHERE last_seen_at < ?').bind(now - 90 * 86_400_000),
     db.prepare("DELETE FROM readme_translations WHERE status = 'failed' AND updated_at < ?").bind(now - 14 * 86_400_000),
     db.prepare('DELETE FROM readme_translation_usage WHERE day_key < ?').bind(dayKeyUtc(now - 35 * 86_400_000)),
+    db.prepare('DELETE FROM readme_translations WHERE status = ? AND updated_at < ?').bind('ready', now - 365 * 86_400_000),
+    db.prepare('DELETE FROM ai_call_logs WHERE created_at < ?').bind(now - 90 * 86_400_000),
+    db.prepare('DELETE FROM ai_feature_usage_daily WHERE day_key < ?').bind(dayKeyUtc(now - 90 * 86_400_000)),
+    db.prepare('DELETE FROM ai_provider_usage_daily WHERE day_key < ?').bind(dayKeyUtc(now - 90 * 86_400_000)),
+    db.prepare('DELETE FROM user_ai_usage_daily WHERE day_key < ?').bind(dayKeyUtc(now - 90 * 86_400_000)),
+    db.prepare('DELETE FROM ai_ip_rate_daily WHERE updated_at < ?').bind(now - 2 * 86_400_000),
+    db.prepare('DELETE FROM ai_task_locks WHERE expires_at < ?').bind(now),
+    db.prepare("DELETE FROM ai_job_chunks WHERE job_id IN (SELECT id FROM ai_jobs WHERE status IN ('completed', 'failed', 'expired') AND finished_at IS NOT NULL AND finished_at < ?)").bind(now - 30 * 86_400_000),
+    db.prepare("DELETE FROM ai_jobs WHERE status IN ('completed', 'failed', 'expired') AND finished_at IS NOT NULL AND finished_at < ?").bind(now - 30 * 86_400_000),
     db.prepare('DELETE FROM discovery_runs WHERE started_at < ?').bind(now - 90 * 86_400_000),
     db.prepare('DELETE FROM feed_exposures WHERE shown_at < ?').bind(now - 30 * 86_400_000),
     db.prepare('DELETE FROM github_api_usage_daily WHERE day_key < ?').bind(dayKeyUtc(now - 60 * 86_400_000)),

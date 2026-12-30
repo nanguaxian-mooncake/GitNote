@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { NodeSqliteD1 } from '../packages/adapters/src/node-sqlite.ts';
 import { processTasks } from '../packages/adapters/src/pipeline.ts';
 import { enqueueManualRepo, getRepositoryByFullName } from '../packages/adapters/src/storage.ts';
-import { FIXED_NOW, MockGitHub, makeDeps, makeMockAi, makeRepo } from './helpers.ts';
+import { FIXED_NOW, MockGitHub, makeDeps, makeRepo } from './helpers.ts';
 
 const BACKEND_ROOT = resolve(import.meta.dirname, '..');
 const CLI = resolve(import.meta.dirname, '../apps/cli/src/main.ts');
@@ -87,7 +87,7 @@ test('CLI: migrate, seed, sources, import, tasks, tick, and help', () => {
     const help = runCli(dbPath, ['help']);
     assert.match(help, /verify-restore/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -101,8 +101,7 @@ test('CLI: review workflow, metrics, repos, backup and restore verification', as
     const db = new NodeSqliteD1(dbPath);
     const github = new MockGitHub();
     github.addFixture({ repo: makeRepo({ id: 910, full_name: 'acme/drafty', name: 'drafty' }), ogImage: null });
-    const provider = makeMockAi({ confidence: 0.4, title_zh: 'drafty 待审核工具' });
-    const deps = makeDeps(github, [provider]);
+    const deps = makeDeps(github, undefined, { config: { autoApproveMinConfidence: 1 } });
     await enqueueManualRepo(db, 'acme/drafty', 10, FIXED_NOW);
     for (let i = 0; i < 4; i++) {
       const processed = await processTasks(db, deps, { limit: 5 });
@@ -115,7 +114,7 @@ test('CLI: review workflow, metrics, repos, backup and restore verification', as
 
     const queue = runCli(dbPath, ['review', 'list', '--status', 'draft']);
     assert.match(queue, /acme\/drafty/);
-    assert.match(queue, /drafty 待审核工具/);
+    assert.match(queue, /drafty/);
     const approved = runCli(dbPath, ['review', 'approve', content.id, '--note', '人工通过']);
     assert.match(approved, /approve 成功/);
     let verifyDb = new NodeSqliteD1(dbPath);
@@ -147,7 +146,7 @@ test('CLI: review workflow, metrics, repos, backup and restore verification', as
     const report = JSON.parse(verifyOut.slice(verifyOut.indexOf('{')));
     assert.deepEqual(report.integrity, ['ok']);
     assert.equal(report.foreign_key_violations, 0);
-    assert.deepEqual(report.migrations, ['0001_init.sql', '0002_github_search_cache.sql', '0003_github_search_items.sql', '0004_readme_content.sql', '0005_ai_service.sql', '0006_user_ai_keys.sql', '0007_discovery_recommendation.sql']);
+    assert.deepEqual(report.migrations, ['0001_init.sql', '0002_github_search_cache.sql', '0003_github_search_items.sql', '0004_readme_content.sql', '0005_ai_service.sql', '0006_user_ai_keys.sql', '0007_discovery_recommendation.sql', '0008_ai_gateway.sql', '0009_byok_extraction.sql', '0010_featured_hellogithub.sql', '0011_featured_hydrate_control.sql']);
     assert.ok(report.counts.repositories >= 1);
     assert.ok(report.counts.approved_contents >= 1);
     assert.ok(report.counts.feed_pool >= 1);
@@ -165,7 +164,7 @@ test('CLI: review workflow, metrics, repos, backup and restore verification', as
       (error: unknown) => String((error as { stderr?: string }).stderr ?? '').includes('未找到仓库'),
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -213,6 +212,6 @@ test('CLI: serve exposes the API over local HTTP', async () => {
   } finally {
     child?.kill();
     await new Promise((resolveWait) => setTimeout(resolveWait, 200));
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

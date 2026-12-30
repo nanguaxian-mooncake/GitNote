@@ -1,7 +1,6 @@
 package com.gitnote.app.data
 
 import com.gitnote.app.core.database.GitNoteDatabase
-import com.gitnote.app.core.model.AiKeyStatusDto
 import com.gitnote.app.core.model.AppUpdateDto
 import com.gitnote.app.core.model.BrowsingHistoryEntry
 import com.gitnote.app.core.model.CardDto
@@ -18,6 +17,8 @@ import com.gitnote.app.core.model.ReadmeDto
 import com.gitnote.app.core.model.ReleaseDto
 import com.gitnote.app.core.model.RepoDetailDto
 import com.gitnote.app.core.model.WeightsDto
+import com.gitnote.app.core.ai.AiCacheStore
+import com.gitnote.app.core.ai.AiConfigStore
 import com.gitnote.app.core.network.ApiClient
 import com.gitnote.app.core.network.ApiResult
 import com.gitnote.app.core.network.EventRecorder
@@ -35,6 +36,8 @@ class GitNoteRepository(
     private val db: GitNoteDatabase,
     private val api: ApiClient,
     private val events: EventRecorder,
+    private val aiCacheStore: AiCacheStore,
+    private val aiConfigStore: AiConfigStore,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -47,6 +50,8 @@ class GitNoteRepository(
     private var categoriesCache: List<CategoryDto>? = null
 
     fun resolveUrl(raw: String?): String? = api.resolveUrl(raw)
+
+    fun resolveImageUrl(raw: String?): String? = api.resolveImageUrl(raw)
 
     fun updateBaseUrl(url: String) = api.updateBaseUrl(url)
 
@@ -191,6 +196,18 @@ class GitNoteRepository(
 
     fun cachedCard(repoId: String): CardDto? = db.loadCard(repoId)
 
+    suspend fun featuredMeta(): ApiResult<com.gitnote.app.core.model.FeaturedMetaDto> = api.featuredMeta()
+
+    suspend fun featuredCollections(source: String, limit: Int = 200): ApiResult<List<com.gitnote.app.core.model.FeaturedCollectionSummaryDto>> =
+        api.featuredCollections(source, limit)
+
+    suspend fun featuredFeed(
+        source: String,
+        collection: String? = null,
+        cursor: String? = null,
+        limit: Int = 6,
+    ): ApiResult<com.gitnote.app.core.model.FeaturedFeedPage> = api.featuredFeed(source, collection, cursor, limit)
+
     suspend fun fetchDetail(owner: String, name: String): ApiResult<RepoDetailDto> {
         val result = api.detail(owner, name)
         if (result is ApiResult.Success) {
@@ -201,7 +218,11 @@ class GitNoteRepository(
         return result
     }
 
-    suspend fun fetchReadme(owner: String, name: String, lang: String = "zh", retry: Boolean = false): ApiResult<ReadmeDto> = api.readme(owner, name, lang, retry)
+    suspend fun fetchReadme(
+        owner: String,
+        name: String,
+        lang: String = "zh",
+    ): ApiResult<ReadmeDto> = api.readme(owner, name, lang)
 
     suspend fun fetchReleases(owner: String, name: String): ApiResult<List<ReleaseDto>> = api.releases(owner, name)
 
@@ -378,12 +399,6 @@ class GitNoteRepository(
 
     suspend fun updateDisplayName(name: String): ApiResult<MeDto> = api.patchDisplayName(name)
 
-    suspend fun aiKeyStatus(): ApiResult<AiKeyStatusDto> = api.aiKeyStatus()
-
-    suspend fun saveAiKey(apiKey: String): ApiResult<AiKeyStatusDto> = api.putAiKey(apiKey)
-
-    suspend fun deleteAiKey(): ApiResult<AiKeyStatusDto> = api.deleteAiKey()
-
     private suspend fun syncPreferences(patch: PreferencesPatch): ApiResult<PreferencesDto> {
         val token = when (val auth = api.ensureToken(false)) {
             is ApiResult.Failure -> return auth
@@ -448,6 +463,7 @@ class GitNoteRepository(
 
     suspend fun clearLocalCache() = withContext(Dispatchers.IO) {
         db.clearCachedContent()
+        aiCacheStore.clear()
         categoriesCache = null
     }
 
@@ -459,6 +475,8 @@ class GitNoteRepository(
             withContext(Dispatchers.IO) {
                 db.clearAllData()
                 settingsStore.clearAllPersonalData()
+                aiCacheStore.clear()
+                aiConfigStore.clearAll()
                 categoriesCache = null
             }
         }

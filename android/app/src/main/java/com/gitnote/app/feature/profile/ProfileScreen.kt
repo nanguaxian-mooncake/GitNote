@@ -82,6 +82,7 @@ import kotlin.math.roundToInt
 fun ProfileScreen(
     isActive: Boolean,
     onOpenRepo: (repoId: String, owner: String, name: String) -> Unit,
+    onOpenAiSettings: () -> Unit,
 ) {
     val vm = appViewModel<ProfileViewModel> {
         ProfileViewModel(it.repository, it.settingsStore)
@@ -95,6 +96,8 @@ fun ProfileScreen(
     val toast = LocalToastState.current
     val colors = MochiTheme.colorScheme
     val context = LocalContext.current
+    val container = LocalAppContainer.current
+    val aiState by container.aiConfigStore.state.collectAsStateWithLifecycle()
     val bottomPadding = MochiTabScaffoldDefaults.contentBottomPadding()
     val lowRam = rememberIsLowRamDevice()
     val sheet = rememberMochiSheetState()
@@ -106,9 +109,7 @@ fun ProfileScreen(
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showApiDialog by remember { mutableStateOf(false) }
-    var showAiKeyDialog by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
-    var aiKeyInput by remember { mutableStateOf("") }
     var apiInput by remember { mutableStateOf("") }
     var sheetMode by remember { mutableStateOf("") }
     var sheetToken by remember { mutableIntStateOf(0) }
@@ -273,30 +274,23 @@ fun ProfileScreen(
                 )
             }
 
-            val aiKey = state.aiKey
-            val aiKeySubtitle = when {
-                state.aiKeySaving -> "正在验证并保存 API Key…"
-                state.aiKeyLoading && aiKey == null -> "正在读取配置…"
-                aiKey == null -> "配置自己的免费翻译 API Key"
-                aiKey.status == "invalid" -> "API Key 已失效，点击重新配置"
-                aiKey.configured -> "已配置${aiKey.keyHint?.let { "（尾号 ${it.takeLast(4)}）" } ?: ""} · 仅用于免费翻译模型"
-                else -> "未配置 · 可使用自己的免费翻译额度"
+            val activeAi = aiState.activeConfig
+            val aiSubtitle = if (activeAi != null) {
+                "当前：${activeAi.displayName()} · ${activeAi.model}"
+            } else {
+                "未配置（基础资料不依赖 AI，可选手动配置）"
             }
             MochiListSection(
                 header = "AI 与翻译",
-                footer = "配置你自己的硅基流动 API Key 后，中文 README 翻译会优先使用你的免费模型额度。Key 仅以加密形式保存在服务端，不写入本机。",
+                footer = "GitNote 不提供官方 AI 密钥、默认模型或共享额度。配置仅保存在本机加密存储中，用于可选的 README AI 翻译；项目简介、核心亮点与主要功能默认不使用 AI。",
                 modifier = Modifier.padding(horizontal = 16.dp),
             ) {
                 MochiListRow(
-                    title = "我的翻译 API Key",
-                    subtitle = aiKeySubtitle,
+                    title = "AI 设置（自带 API）",
+                    subtitle = aiSubtitle,
                     leading = { MochiLucideIcon("sparkles", size = 18.dp) },
                     chevron = true,
-                    onClick = {
-                        aiKeyInput = ""
-                        showAiKeyDialog = true
-                        vm.refreshAiKeyStatus()
-                    },
+                    onClick = onOpenAiSettings,
                 )
             }
 
@@ -525,92 +519,6 @@ fun ProfileScreen(
         )
     }
 
-    if (showAiKeyDialog) {
-        val aiKey = state.aiKey
-        val canSave = (aiKey?.encryptionReady ?: true) && aiKeyInput.trim().length >= 20 && !state.aiKeySaving
-        val statusLine = when {
-            aiKey == null -> if (state.aiKeyLoading) "正在读取当前配置…" else "尚未读取到配置状态，可直接填写并保存。"
-            aiKey.status == "invalid" -> "当前 API Key 已失效${aiKey.keyHint?.let { "（尾号 ${it.takeLast(4)}）" } ?: ""}，请重新填写。"
-            aiKey.configured -> "已配置 API Key${aiKey.keyHint?.let { "（尾号 ${it.takeLast(4)}）" } ?: ""}。输入新的 Key 可覆盖保存。"
-            else -> "尚未配置 API Key。"
-        }
-        val encryptionLine = if (aiKey != null && !aiKey.encryptionReady) "\n服务端暂未开启加密存储，暂时无法保存。" else ""
-        val limitLine = aiKey?.let {
-            "\n\n安全说明：Key 仅通过 HTTPS 发送到服务端并加密保存，不会写入本机或日志；仅用于免费翻译模型，每天最多 ${it.dailyRequestLimit} 次、${it.dailyTokenLimit} tokens。"
-        } ?: "\n\n安全说明：Key 仅通过 HTTPS 发送到服务端并加密保存，不会写入本机或日志；仅用于免费翻译模型。"
-        val actions = buildList {
-            add(
-                MochiDialogAction(
-                    label = "取消",
-                    role = MochiDialogActionRole.Cancel,
-                    onClick = {
-                        showAiKeyDialog = false
-                        aiKeyInput = ""
-                    },
-                ),
-            )
-            if (aiKey?.configured == true) {
-                add(
-                    MochiDialogAction(
-                        label = "删除 Key",
-                        role = MochiDialogActionRole.Destructive,
-                        enabled = !state.aiKeySaving,
-                        onClick = {
-                            showAiKeyDialog = false
-                            aiKeyInput = ""
-                            scope.launch {
-                                when (val result = vm.deleteAiKey()) {
-                                    is ApiResult.Success -> toast.show("已删除我的 API Key")
-                                    is ApiResult.Failure -> toast.show("删除失败：${result.message}")
-                                }
-                            }
-                        },
-                    ),
-                )
-            }
-            add(
-                MochiDialogAction(
-                    label = if (state.aiKeySaving) "验证中…" else "保存并验证",
-                    role = MochiDialogActionRole.Primary,
-                    enabled = canSave,
-                    onClick = {
-                        val candidate = aiKeyInput.trim()
-                        aiKeyInput = ""
-                        showAiKeyDialog = false
-                        scope.launch {
-                            when (val result = vm.saveAiKey(candidate)) {
-                                is ApiResult.Success -> toast.show("我的 API Key 已保存并验证")
-                                is ApiResult.Failure -> toast.show("保存失败：${result.message}")
-                            }
-                        }
-                    },
-                ),
-            )
-        }
-        MochiDialog(
-            visible = true,
-            onDismissRequest = {
-                if (!state.aiKeySaving) {
-                    showAiKeyDialog = false
-                    aiKeyInput = ""
-                }
-            },
-            title = "我的翻译 API Key",
-            message = statusLine + encryptionLine + limitLine,
-            actions = persistentListOf(*actions.toTypedArray()),
-        ) {
-            MochiTextField(
-                value = aiKeyInput,
-                onValueChange = { aiKeyInput = it },
-                placeholder = "粘贴硅基流动 API Key",
-                singleLine = true,
-                secure = true,
-                maxLength = 256,
-                enabled = !state.aiKeySaving,
-            )
-        }
-    }
-
     if (showAboutDialog) {
         MochiDialog(
             visible = true,
@@ -627,7 +535,7 @@ fun ProfileScreen(
                 appendLine("· Lucide Icons — ISC")
                 appendLine("· OkHttp / Coil / Kotlin / Jetpack Compose — Apache-2.0")
                 appendLine("· kotlinx.serialization / DataStore — Apache-2.0")
-                append("服务端不向客户端下发任何 GitHub Token 或 AI 密钥。")
+                append("服务端不向客户端下发任何 GitHub Token 或 AI 密钥；AI 配置由用户自行保存在本机。")
             },
             actions = persistentListOf(
                 MochiDialogAction(label = "关闭", role = MochiDialogActionRole.Cancel, onClick = { showAboutDialog = false }),
@@ -879,7 +787,7 @@ private fun HistorySheetContent(
     MochiSheetContent {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (entries.isEmpty()) {
                 Text(
@@ -896,29 +804,80 @@ private fun HistorySheetContent(
                 }
             } else {
                 entries.forEach { entry ->
+                    val repoName = entry.fullName.substringAfter('/', entry.fullName)
+                    val title = cleanHistoryTitle(entry.titleZh, repoName)
+                    val tagline = cleanHistoryTagline(entry.taglineZh, title, entry.fullName)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MochiRoundedRectangle(14.dp))
+                            .clip(MochiRoundedRectangle(16.dp))
                             .background(colors.surfaceContainerLow)
                             .clickable {
                                 val parts = entry.fullName.split("/")
                                 if (parts.size == 2) onOpen(entry.repoId, parts[0], parts[1])
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(MochiRoundedRectangle(14.dp))
+                                .background(colors.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
-                                text = entry.titleZh,
-                                style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = title.take(1).uppercase().ifBlank { "?" },
+                                style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Bold),
+                                color = colors.onPrimaryContainer,
                             )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (entry.category.isNotBlank()) {
+                                    Text(
+                                        text = entry.category,
+                                        style = MochiTheme.textStyles.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(MochiRoundedRectangle(8.dp))
+                                            .background(colors.surfaceContainerHigh)
+                                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                            if (tagline.isNotBlank()) {
+                                Text(
+                                    text = tagline,
+                                    style = MochiTheme.textStyles.footnote,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Text(
-                                text = "${entry.fullName} · ${TextFormat.relativeMillis(entry.visitedAt, now)}",
+                                text = buildString {
+                                    append(entry.fullName)
+                                    if (entry.stars > 0) append(" · ★ ${TextFormat.compactCount(entry.stars)}")
+                                    append(" · ${TextFormat.relativeMillis(entry.visitedAt, now)}")
+                                },
                                 style = MochiTheme.textStyles.labelSmall,
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,
@@ -959,4 +918,24 @@ private fun HistorySheetContent(
             Spacer(Modifier.height(6.dp))
         }
     }
+}
+
+private fun cleanHistoryTitle(rawTitle: String, repoName: String): String {
+    val title = rawTitle.trim()
+    if (title.isEmpty()) return repoName
+    val staleTemplate = title.contains("：") && (
+        title.contains("开源项目") ||
+            title.contains("技术栈") ||
+            title.contains("项目简介") ||
+            title.startsWith(repoName, ignoreCase = true)
+        )
+    return if (staleTemplate) repoName else title
+}
+
+private fun cleanHistoryTagline(raw: String, title: String, fullName: String): String {
+    val text = raw.trim().replace(Regex("\\s+"), " ")
+    if (text.isEmpty()) return ""
+    if (text.contains("项目简介：") || text.contains("以上信息来自") || (text.contains("当前获得") && text.contains("Star"))) return ""
+    if (text.equals(title, ignoreCase = true) || text.equals(fullName, ignoreCase = true)) return ""
+    return text.take(140)
 }

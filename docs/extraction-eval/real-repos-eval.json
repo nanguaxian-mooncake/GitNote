@@ -1,0 +1,2208 @@
+{
+  "generatedAt": "2026-12-29T15:46:42.155Z",
+  "results": [
+    {
+      "full_name": "localsend/localsend",
+      "stars": 107159,
+      "language": "Dart",
+      "before_model": "template-v1",
+      "before": {
+        "title": "localsend：开发工具开源项目",
+        "summary": "localsend 是 localsend 维护的一个Dart开源项目。项目简介：An open-source cross-platform alternative to AirDrop。采用 Apache-2.0 许可证。当前获得 106844 Star、6292 Fork，最近推送时间为 2026-12-25。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "An open-source cross-platform",
+            "detail": ""
+          },
+          {
+            "name": "Dart 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Dart 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 106844 Star、6292 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-25"
+          }
+        ]
+      },
+      "after": {
+        "title": "localsend",
+        "tagline": "LocalSend 是一个跨平台应用程序，使用 REST API 和…",
+        "summary": "LocalSend 是一个跨平台应用程序，使用 REST API 和 HTTPS 加密实现设备之间的安全通信。与依赖外部服务器的其他消息应用程序不同，LocalSend 不需要互联网连接或第三方服务器，因此成为本地通信的快速可靠解决方案。",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": true,
+          "source_path": "support/readme/README_ZH.md",
+          "source_language": "zh",
+          "summary_source": {
+            "kind": "readme_intro",
+            "path": "support/readme/README_ZH.md",
+            "heading": "关于",
+            "language": "zh"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "support/readme/README_ZH.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "support/readme/README_ZH.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "ignored_headings": [
+            "依赖层级",
+            "贡献",
+            "构建",
+            "贡献者"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "langgenius/dify",
+      "stars": 163942,
+      "language": "Python",
+      "before_model": "template-v1",
+      "before": {
+        "title": "dify：AI开源项目",
+        "summary": "dify 是 langgenius 维护的一个Python开源项目。项目简介：Build Agentic workflows, RAG pipelines, with rich AI model and tool support on one collaborative workspace. Deploy on cl。当前获得 163852 Star、26017 Fork，最近推送时间为 2026",
+        "highlights": [
+          {
+            "name": "Build Agentic workflows, RAG p",
+            "detail": ""
+          },
+          {
+            "name": "Python 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Python 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 163852 Star、26017 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "dify",
+        "tagline": "Dify 是开源的 AI 应用开发平台。",
+        "summary": "Dify 是开源的 AI 应用开发平台。用画布连接模型、工具和数据，发布 Web 应用或 API。",
+        "highlights": [
+          {
+            "name": "用工作流自动处理任务",
+            "detail": "根据客服工单起草回复。工作流先对客户请求进行分类，再转到相应分支生成草稿，随后暂停，等待人工审核。你可以定时运行工作流，也可以通过 Webhook 触发。 工作流指南"
+          },
+          {
+            "name": "为智能体接入工具",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "用知识库回答问题（RAG）",
+            "detail": "搭建一个根据产品手册回答问题的客服助手。导入文件或网页，选择分段方式和索引方法，再输入问题，测试能检索到哪些段落。 知识库指南"
+          },
+          {
+            "name": "在多轮对话中保留上下文",
+            "detail": "用 Chatflow 构建能记住上下文的对话应用。客户查询订单后，可以直接追问“什么时候能到？”，无需再次提供订单号。 Chatflow 指南"
+          },
+          {
+            "name": "比较模型和提示词",
+            "detail": "用同一条翻译提示词测试不同模型。将原文和目标语言设为变量，比较托管模型或自部署模型给出的译文。 模型供应商"
+          },
+          {
+            "name": "发布和监控应用",
+            "detail": "发布 Web 应用，在网站中嵌入聊天机器人，或通过 API 调用工作流。；查看运行日志、延迟和 Token 用量，找出耗时较长的步骤。使用 Opik、Langfuse 或 Arize Phoenix 追踪请求。"
+          }
+        ],
+        "confidence": 0.86,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": true,
+          "source_path": "docs/zh-CN/README.md",
+          "source_language": "zh",
+          "summary_source": {
+            "kind": "readme_preamble",
+            "path": "docs/zh-CN/README.md",
+            "heading": null,
+            "language": "zh"
+          },
+          "highlights_source": {
+            "kind": "readme_section",
+            "path": "docs/zh-CN/README.md",
+            "heading": "用 Dify 能做什么",
+            "language": "zh",
+            "count": 2
+          },
+          "features_source": {
+            "kind": "readme_section",
+            "path": "docs/zh-CN/README.md",
+            "heading": "用 Dify 能做什么",
+            "language": "zh",
+            "count": 4
+          },
+          "ignored_headings": [
+            "快速开始",
+            "参与贡献",
+            "许可证"
+          ],
+          "warnings": [
+            "highlights_promoted_from_features"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": true,
+        "features_nonempty": true,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "krahets/hello-algo",
+      "stars": 133664,
+      "language": "Python",
+      "before_model": "template-v1",
+      "before": {
+        "title": "hello-algo：开发工具开源项目",
+        "summary": "hello-algo 是 krahets 维护的一个Python开源项目。项目简介：《Hello 算法》：动画图解、一键运行的数据结构与算法教程。支持简中、繁中、English、日本語，提供 Python, Java, C++, C, C#, JS, Go, Swift, Rust, Ruby, Kotlin, TS, D。当前获得 133648 Star、15581 Fork，最近推送时间为 2",
+        "highlights": [
+          {
+            "name": "《Hello 算法》：动画图解、一键运行的数据结构与算法教程",
+            "detail": ""
+          },
+          {
+            "name": "Python 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Python 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 133648 Star、15581 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-26"
+          }
+        ]
+      },
+      "after": {
+        "title": "hello-algo",
+        "tagline": "本项目旨在打造一本开源免费、新手友好的数据结构与算法入门教程。",
+        "summary": "本项目旨在打造一本开源免费、新手友好的数据结构与算法入门教程。",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": true,
+          "source_path": "README.md",
+          "source_language": "zh",
+          "summary_source": {
+            "kind": "readme_intro",
+            "path": "README.md",
+            "heading": "关于本书",
+            "language": "zh"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "ignored_headings": [
+            "贡献",
+            "License"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "ruanyf/weekly",
+      "stars": 111735,
+      "language": null,
+      "before_model": "template-v1",
+      "before": {
+        "title": "weekly：开发工具开源项目",
+        "summary": "weekly 是 ruanyf 维护的一个多种语言开源项目。项目简介：科技爱好者周刊，每周五发布。当前获得 111608 Star、4643 Fork，最近推送时间为 2026-12-27。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "科技爱好者周刊，每周五发布",
+            "detail": ""
+          },
+          {
+            "name": "多种语言 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 多种语言 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 111608 Star、4643 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-27"
+          }
+        ]
+      },
+      "after": {
+        "title": "weekly",
+        "tagline": "记录每周值得分享的科技内容，周五发布。",
+        "summary": "记录每周值得分享的科技内容，周五发布。",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": true,
+          "source_path": "README.md",
+          "source_language": "zh",
+          "summary_source": {
+            "kind": "readme_preamble",
+            "path": "README.md",
+            "heading": null,
+            "language": "zh"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "ignored_headings": [],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "supabase/supabase",
+      "stars": 116595,
+      "language": "TypeScript",
+      "before_model": "template-v1",
+      "before": {
+        "title": "supabase：AI开源项目",
+        "summary": "supabase 是 supabase 维护的一个TypeScript开源项目。项目简介：The Postgres development platform. Supabase gives you a dedicated Postgres database to build your web, mobile, and AI ap。采用 Apache-2.0 许可证。当前获得 116540 Star",
+        "highlights": [
+          {
+            "name": "The Postgres development platf",
+            "detail": ""
+          },
+          {
+            "name": "TypeScript 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 TypeScript 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 116540 Star、14826 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "supabase",
+        "tagline": "Supabase 是一个开源的 Firebase 替代品。",
+        "summary": "Supabase 是一个开源的 Firebase 替代品。我们正在使用企业级的开源工具构建 Firebase 的功能。",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": true,
+          "source_path": "i18n/README.zh-cn.md",
+          "source_language": "zh",
+          "summary_source": {
+            "kind": "readme_preamble",
+            "path": "i18n/README.zh-cn.md",
+            "heading": null,
+            "language": "zh"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "i18n/README.zh-cn.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "i18n/README.zh-cn.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "ignored_headings": [
+            "赞助"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "microsoft/vscode",
+      "stars": 194856,
+      "language": "TypeScript",
+      "before_model": "template-v1",
+      "before": {
+        "title": "vscode：开发工具开源项目",
+        "summary": "vscode 是 microsoft 维护的一个TypeScript开源项目。项目简介：Visual Studio Code。采用 MIT 许可证。当前获得 194808 Star、43535 Fork，最近推送时间为 2026-12-28。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "Visual Studio Code",
+            "detail": ""
+          },
+          {
+            "name": "TypeScript 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 TypeScript 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 194808 Star、43535 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "vscode",
+        "tagline": "Visual Studio Code",
+        "summary": "Visual Studio Code",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Contributing",
+            "Development Container",
+            "License"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "torvalds/linux",
+      "stars": 258322,
+      "language": "C",
+      "before_model": "template-v1",
+      "before": {
+        "title": "linux：开发工具开源项目",
+        "summary": "linux 是 torvalds 维护的一个C开源项目。项目简介：Linux kernel source tree。当前获得 258266 Star、66929 Fork，最近推送时间为 2026-12-28。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "Linux kernel source tree",
+            "detail": ""
+          },
+          {
+            "name": "C 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 C 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 258266 Star、66929 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "linux",
+        "tagline": "Linux kernel source tree",
+        "summary": "Linux kernel source tree",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Quick Start",
+            "Communication and Support"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "react/react",
+      "stars": 251699,
+      "language": "JavaScript",
+      "before_model": "template-v1",
+      "before": {
+        "title": "react：Web开源项目",
+        "summary": "react 是 react 维护的一个JavaScript开源项目。项目简介：The library for web and native user interfaces.。采用 MIT 许可证。当前获得 251678 Star、51931 Fork，最近推送时间为 2026-12-25。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "The library for web and native",
+            "detail": ""
+          },
+          {
+            "name": "JavaScript 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 JavaScript 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 251678 Star、51931 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-25"
+          }
+        ]
+      },
+      "after": {
+        "title": "react",
+        "tagline": "The library for web and native user…",
+        "summary": "The library for web and native user interfaces.",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Installation",
+            "Contributing",
+            "Contributing Guide",
+            "License"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "flutter/flutter",
+      "stars": 181911,
+      "language": "Dart",
+      "before_model": "template-v1",
+      "before": {
+        "title": "flutter：Android开源项目",
+        "summary": "flutter 是 flutter 维护的一个Dart开源项目。项目简介：Flutter makes it easy and fast to build beautiful apps for mobile and beyond。采用 BSD-3-Clause 许可证。当前获得 181901 Star、31541 Fork，最近推送时间为 2026-12-25。以上信息来自仓库元数据，待人工或 AI",
+        "highlights": [
+          {
+            "name": "Flutter makes it easy and fast",
+            "detail": ""
+          },
+          {
+            "name": "Dart 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Dart 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 181901 Star、31541 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-25"
+          }
+        ]
+      },
+      "after": {
+        "title": "flutter",
+        "tagline": "Flutter makes it easy and fast to…",
+        "summary": "Flutter makes it easy and fast to build beautiful apps for mobile and beyond",
+        "highlights": [
+          {
+            "name": "Beautiful user experiences",
+            "detail": "We want to enable designers to deliver their full creative vision without being forced to water it down due to limitations of the underlying framework.…"
+          },
+          {
+            "name": "Fast results",
+            "detail": "Flutter is fast. It's powered by hardware-accelerated 2D graphics libraries like [Skia] (which underpins Chrome and Android) and [Impeller]. We architected…"
+          },
+          {
+            "name": "Productive development",
+            "detail": "Flutter offers stateful hot reload, allowing you to make changes to your code and see the results instantly without restarting your app or losing its state."
+          },
+          {
+            "name": "Extensible and open model",
+            "detail": "Flutter works with any development tool (or none at all), and also includes editor plug-ins for both [Visual Studio Code] and [IntelliJ / Android Studio].…"
+          }
+        ],
+        "features": [],
+        "confidence": 0.86,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "readme_section",
+            "path": "README.md",
+            "heading": "About Flutter",
+            "language": "en",
+            "count": 4
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Productive development"
+          ],
+          "warnings": [
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": true,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "ollama/ollama",
+      "stars": 191837,
+      "language": "Go",
+      "before_model": "template-v1",
+      "before": {
+        "title": "ollama：AI开源项目",
+        "summary": "ollama 是 ollama 维护的一个Go开源项目。项目简介：Get up and running with Inkling, Kimi, GLM, MiniMax, DeepSeek, gpt-oss, Qwen, Gemma and other models.。采用 MIT 许可证。当前获得 191782 Star、19981 Fork，最近推送时间为 2026-12-29…",
+        "highlights": [
+          {
+            "name": "Get up and running with…",
+            "detail": ""
+          },
+          {
+            "name": "Go 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Go 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 191782 Star、19981 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-29"
+          }
+        ]
+      },
+      "after": {
+        "title": "ollama",
+        "tagline": "Get up and running with Inkling, Kimi,…",
+        "summary": "Get up and running with Inkling, Kimi, GLM, MiniMax, DeepSeek, gpt-oss, Qwen, Gemma and other models.",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Supported backends",
+            "Code Editors & Development",
+            "Infrastructure & Deployment"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "n8n-io/n8n",
+      "stars": 215947,
+      "language": "TypeScript",
+      "before_model": "template-v1",
+      "before": {
+        "title": "n8n：AI开源项目",
+        "summary": "n8n 是 n8n-io 维护的一个TypeScript开源项目。项目简介：Fair-code workflow automation platform with native AI capabilities. Combine visual building with custom code, self-host 。当前获得 215778 Star、62018 Fork，最近推送时间为 2026-",
+        "highlights": [
+          {
+            "name": "Fair-code workflow automation",
+            "detail": ""
+          },
+          {
+            "name": "TypeScript 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 TypeScript 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 215778 Star、62018 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "n8n",
+        "tagline": "Fair-code workflow automation platform…",
+        "summary": "Fair-code workflow automation platform with native AI capabilities. Combine visual building with custom code, self-host or cloud, 400+ integrations.",
+        "highlights": [
+          {
+            "name": "AI-Native Automation Platform",
+            "detail": "Build and operationalize AI workflows and multi-step agents using your own data, models, and tools"
+          },
+          {
+            "name": "Model Flexibility, No Lock-In: Connect to OpenAI, Anthropic,",
+            "detail": "Google, or open-source models and switch providers without changing your architecture"
+          }
+        ],
+        "features": [
+          {
+            "name": "From Prototype to Production",
+            "detail": "Design multi-step AI workflows with logic, tool use, human approvals, and full observability"
+          },
+          {
+            "name": "Code When You Need It",
+            "detail": "Combine visual building with JavaScript, Python, and npm packages for advanced AI workflows"
+          },
+          {
+            "name": "Enterprise-Ready AI",
+            "detail": "Self-host or deploy securely with role-based access, audit trails, and support for sensitive data"
+          },
+          {
+            "name": "Leverage What Already Exists",
+            "detail": "1500+ integrations and 9,000+ workflow templates to connect AI with your existing systems"
+          }
+        ],
+        "confidence": 0.86,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "en"
+          },
+          "highlights_source": {
+            "kind": "readme_section",
+            "path": "README.md",
+            "heading": "Key Capabilities",
+            "language": "en",
+            "count": 2
+          },
+          "features_source": {
+            "kind": "readme_section",
+            "path": "README.md",
+            "heading": "Key Capabilities",
+            "language": "en",
+            "count": 4
+          },
+          "ignored_headings": [
+            "Quick Start",
+            "Support",
+            "License",
+            "Contributing"
+          ],
+          "warnings": [
+            "highlights_promoted_from_features"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": true,
+        "features_nonempty": true,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "yt-dlp/yt-dlp",
+      "stars": 219325,
+      "language": "Python",
+      "before_model": "template-v1",
+      "before": {
+        "title": "yt-dlp：视频开源项目",
+        "summary": "yt-dlp 是 yt-dlp 维护的一个Python开源项目。项目简介：A feature-rich command-line audio/video downloader。采用 Unlicense 许可证。当前获得 218967 Star、19439 Fork，最近推送时间为 2026-12-26。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "A feature-rich command-line au",
+            "detail": ""
+          },
+          {
+            "name": "Python 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Python 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 218967 Star、19439 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-26"
+          }
+        ]
+      },
+      "after": {
+        "title": "yt-dlp",
+        "tagline": "A feature-rich command-line…",
+        "summary": "A feature-rich command-line audio/video downloader",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "INSTALLATION",
+            "RELEASE FILES",
+            "DEPENDENCIES",
+            "Standalone PyInstaller Builds",
+            "USAGE AND OPTIONS",
+            "SponsorBlock Options",
+            "CONFIGURATION",
+            "Configuration file encoding",
+            "Installing Plugins",
+            "CHANGES FROM YOUTUBE-DL",
+            "Differences in default behavior",
+            "No longer supported",
+            "CONTRIBUTING"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "kubernetes/kubernetes",
+      "stars": 128008,
+      "language": "Go",
+      "before_model": "template-v1",
+      "before": {
+        "title": "kubernetes：开发工具开源项目",
+        "summary": "kubernetes 是 kubernetes 维护的一个Go开源项目。项目简介：Production-Grade Container Scheduling and Management。采用 Apache-2.0 许可证。当前获得 127967 Star、44634 Fork，最近推送时间为 2026-12-27。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "Production-Grade Container Sch",
+            "detail": ""
+          },
+          {
+            "name": "Go 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Go 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 127967 Star、44634 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-27"
+          }
+        ]
+      },
+      "after": {
+        "title": "kubernetes",
+        "tagline": "Production-Grade Container Scheduling…",
+        "summary": "Production-Grade Container Scheduling and Management",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Support",
+            "Roadmap"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "golang/go",
+      "stars": 138724,
+      "language": "Go",
+      "before_model": "template-v1",
+      "before": {
+        "title": "go：开发工具开源项目",
+        "summary": "go 是 golang 维护的一个Go开源项目。项目简介：The Go programming language。采用 BSD-3-Clause 许可证。当前获得 138687 Star、19614 Fork，最近推送时间为 2026-12-25。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "The Go programming language",
+            "detail": ""
+          },
+          {
+            "name": "Go 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Go 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 138687 Star、19614 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-25"
+          }
+        ]
+      },
+      "after": {
+        "title": "go",
+        "tagline": "The Go programming language",
+        "summary": "The Go programming language",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Download and Install",
+            "Install From Source",
+            "Contributing"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "rust-lang/rust",
+      "stars": 122444,
+      "language": "Rust",
+      "before_model": "template-v1",
+      "before": {
+        "title": "rust：开发工具开源项目",
+        "summary": "rust 是 rust-lang 维护的一个Rust开源项目。项目简介：Empowering everyone to build reliable and efficient software.。采用 Apache-2.0 许可证。当前获得 122344 Star、16261 Fork，最近推送时间为 2026-12-28。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "Empowering everyone to build r",
+            "detail": ""
+          },
+          {
+            "name": "Rust 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Rust 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 122344 Star、16261 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "rust",
+        "tagline": "Empowering everyone to build reliable…",
+        "summary": "Empowering everyone to build reliable and efficient software.",
+        "highlights": [
+          {
+            "name": "Performance",
+            "detail": "Fast and memory-efficient, suitable for critical services, embedded devices, and easily integrated with other languages."
+          },
+          {
+            "name": "Reliability",
+            "detail": "Our rich type system and ownership model ensure memory and thread safety, reducing bugs at compile-time."
+          },
+          {
+            "name": "Productivity",
+            "detail": "Comprehensive documentation, a compiler committed to providing great diagnostics, and advanced tooling including package manager and build tool ([Cargo]), auto-formatter…"
+          }
+        ],
+        "features": [],
+        "confidence": 0.86,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "readme_section",
+            "path": "README.md",
+            "heading": "Why Rust?",
+            "language": "en",
+            "count": 3
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Quick Start",
+            "Installing from Source",
+            "Contributing",
+            "License"
+          ],
+          "warnings": [
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": true,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "neovim/neovim",
+      "stars": 104647,
+      "language": "Vim Script",
+      "before_model": "template-v1",
+      "before": {
+        "title": "neovim：Linux开源项目",
+        "summary": "neovim 是 neovim 维护的一个Vim Script开源项目。项目简介：Vim-fork focused on extensibility and usability。当前获得 104641 Star、7419 Fork，最近推送时间为 2026-12-29。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "Vim-fork focused on…",
+            "detail": ""
+          },
+          {
+            "name": "Vim Script 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Vim Script 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 104641 Star、7419 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-29"
+          }
+        ]
+      },
+      "after": {
+        "title": "neovim",
+        "tagline": "Vim-fork focused on extensibility and…",
+        "summary": "Vim-fork focused on extensibility and usability",
+        "highlights": [
+          {
+            "name": "Modern GUIs",
+            "detail": ""
+          },
+          {
+            "name": "API access from any language including C/C++, C#, Clojure, D,",
+            "detail": "Elixir, Go, Haskell, Java/Kotlin, JavaScript/Node.js, Julia, Lisp, Lua, Perl, Python, Racket, Ruby, Rust"
+          }
+        ],
+        "features": [
+          {
+            "name": "Embedded, scriptable terminal emulator",
+            "detail": ""
+          },
+          {
+            "name": "Asynchronous job control",
+            "detail": ""
+          },
+          {
+            "name": "Shared data (shada) among multiple editor instances",
+            "detail": ""
+          },
+          {
+            "name": "XDG base directories support",
+            "detail": ""
+          }
+        ],
+        "confidence": 0.86,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "readme_section",
+            "path": "README.md",
+            "heading": "Features",
+            "language": "en",
+            "count": 2
+          },
+          "features_source": {
+            "kind": "readme_section",
+            "path": "README.md",
+            "heading": "Features",
+            "language": "en",
+            "count": 4
+          },
+          "ignored_headings": [
+            "Install from package",
+            "Install from source",
+            "License"
+          ],
+          "warnings": [
+            "highlights_promoted_from_features"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": true,
+        "features_nonempty": true,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "BurntSushi/ripgrep",
+      "stars": 71373,
+      "language": "Rust",
+      "before_model": "template-v1",
+      "before": {
+        "title": "ripgrep：开发工具开源项目",
+        "summary": "ripgrep 是 BurntSushi 维护的一个Rust开源项目。项目简介：ripgrep recursively searches directories for a regex pattern while respecting your gitignore。采用 Unlicense 许可证。当前获得 71322 Star、3135 Fork，最近推送时间为 2026-12-23。以上信息来",
+        "highlights": [
+          {
+            "name": "ripgrep recursively searches d",
+            "detail": ""
+          },
+          {
+            "name": "Rust 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Rust 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 71322 Star、3135 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-23"
+          }
+        ]
+      },
+      "after": {
+        "title": "ripgrep",
+        "tagline": "ripgrep recursively searches…",
+        "summary": "ripgrep recursively searches directories for a regex pattern while respecting your gitignore",
+        "highlights": [
+          {
+            "name": "It can replace many use cases served by other search tools",
+            "detail": "because it contains most of their features and is generally faster. (See the FAQ for more details on whether ripgrep can truly replace grep.)"
+          },
+          {
+            "name": "Like other tools specialized to code search, ripgrep defaults",
+            "detail": "to recursive search and does automatic filtering. Namely, ripgrep won't search files ignored by your .gitignore/.ignore/.rgignore files, it won't search hidden files and it won't…"
+          },
+          {
+            "name": "ripgrep can search specific types of files.",
+            "detail": "For example, rg -tpy foo limits your search to Python files and rg -Tjs foo excludes JavaScript files from your search. ripgrep can be taught about new file types with custom…"
+          },
+          {
+            "name": "ripgrep supports many features found in grep, such as showing",
+            "detail": "the context of search results, searching multiple patterns, highlighting matches with color and full Unicode support. Unlike GNU grep, ripgrep stays fast while supporting Unicode…"
+          }
+        ],
+        "features": [],
+        "confidence": 0.86,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "readme_section",
+            "path": "README.md",
+            "heading": "Why should I use ripgrep?",
+            "language": "en",
+            "count": 4
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "CHANGELOG",
+            "Installation",
+            "Building",
+            "Running tests"
+          ],
+          "warnings": [
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": true,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "python/cpython",
+      "stars": 77039,
+      "language": "Python",
+      "before_model": "template-v1",
+      "before": {
+        "title": "cpython：开发工具开源项目",
+        "summary": "cpython 是 python 维护的一个Python开源项目。项目简介：The Python programming language。当前获得 76997 Star、36147 Fork，最近推送时间为 2026-12-28。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "The Python programming languag",
+            "detail": ""
+          },
+          {
+            "name": "Python 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Python 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 76997 Star、36147 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "cpython",
+        "tagline": "The Python programming language",
+        "summary": "The Python programming language",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.rst",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.rst",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.rst",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Contributing to CPython",
+            "Build Instructions",
+            "What's New",
+            "Testing",
+            "Installing multiple versions",
+            "Release Schedule",
+            "Copyright and License Information"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "ohmyzsh/ohmyzsh",
+      "stars": 191811,
+      "language": "Shell",
+      "before_model": "template-v1",
+      "before": {
+        "title": "ohmyzsh：开发工具开源项目",
+        "summary": "ohmyzsh 是 ohmyzsh 维护的一个Shell开源项目。项目简介：🙃 A delightful, community-driven framework for managing your zsh configuration. Built by 2,600+ contributors, with hund。采用 MIT 许可证。当前获得 191756 Star、26467 Fork，最近",
+        "highlights": [
+          {
+            "name": "🙃 A delightful, community-dri",
+            "detail": ""
+          },
+          {
+            "name": "Shell 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Shell 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 191756 Star、26467 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "ohmyzsh",
+        "tagline": "🙃 A delightful, community-driven…",
+        "summary": "🙃 A delightful, community-driven framework for managing your zsh configuration.",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Getting Started",
+            "Prerequisites",
+            "Basic Installation",
+            "FAQ",
+            "Advanced Installation",
+            "Unattended Install",
+            "Installing From A Forked Repository",
+            "Manual Installation",
+            "Create A New Zsh Configuration File",
+            "Change Your Default Shell",
+            "Initialize Your New Zsh Configuration",
+            "Installation Problems",
+            "Uninstalling Oh My Zsh",
+            "License"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "godotengine/godot",
+      "stars": 123161,
+      "language": "C++",
+      "before_model": "template-v1",
+      "before": {
+        "title": "godot：游戏开源项目",
+        "summary": "godot 是 godotengine 维护的一个C++开源项目。项目简介：Godot Engine – Multi-platform 2D and 3D game engine。采用 MIT 许可证。当前获得 123035 Star、28170 Fork，最近推送时间为 2026-12-27。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "Godot Engine – Multi-platform",
+            "detail": ""
+          },
+          {
+            "name": "C++ 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 C++ 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 123035 Star、28170 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-27"
+          }
+        ]
+      },
+      "after": {
+        "title": "godot",
+        "tagline": "Godot Engine – Multi-platform 2D and…",
+        "summary": "Godot Engine – Multi-platform 2D and 3D game engine",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Community and contributing"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "tldr-pages/tldr",
+      "stars": 64546,
+      "language": "Markdown",
+      "before_model": "template-v1",
+      "before": {
+        "title": "tldr：Android开源项目",
+        "summary": "tldr 是 tldr-pages 维护的一个Markdown开源项目。项目简介：Collaborative cheatsheets for console commands 📚.。当前获得 64538 Star、5702 Fork，最近推送时间为 2026-12-28。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "Collaborative cheatsheets for",
+            "detail": ""
+          },
+          {
+            "name": "Markdown 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Markdown 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 64538 Star、5702 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "tldr",
+        "tagline": "Collaborative cheatsheets for console…",
+        "summary": "Collaborative cheatsheets for console commands 📚.",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "rustdesk/rustdesk",
+      "stars": 138383,
+      "language": "Rust",
+      "before_model": "template-v1",
+      "before": {
+        "title": "rustdesk：Android开源项目",
+        "summary": "rustdesk 是 rustdesk 维护的Rust开源项目。仓库描述：An open-source remote desktop application designed for self-hosting, as an alternative to TeamViewer.项目采用 AGPL-3.0 许可证。当前获得 138353 Star、22895 Fork，最近更新于…",
+        "highlights": [],
+        "features": []
+      },
+      "after": {
+        "title": "rustdesk",
+        "tagline": "远程桌面软件，开箱即用，无需任何配置。",
+        "summary": "远程桌面软件，开箱即用，无需任何配置。您完全掌控数据，不用担心安全问题。您可以使用我们的注册/中继服务器，或者自己设置，亦或者开发您的版本。",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": true,
+          "source_path": "docs/README-ZH.md",
+          "source_language": "zh",
+          "summary_source": {
+            "kind": "readme_preamble",
+            "path": "docs/README-ZH.md",
+            "heading": null,
+            "language": "zh"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "docs/README-ZH.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "docs/README-ZH.md",
+            "heading": null,
+            "language": "zh",
+            "count": 0
+          },
+          "ignored_headings": [
+            "依赖",
+            "基本构建步骤",
+            "构建",
+            "安装 vcpkg",
+            "构建",
+            "构建 RustDesk 程序"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "puppeteer/puppeteer",
+      "stars": 96012,
+      "language": "TypeScript",
+      "before_model": "template-v1",
+      "before": {
+        "title": "puppeteer：Web开源项目",
+        "summary": "puppeteer 是 puppeteer 维护的一个TypeScript开源项目。项目简介：JavaScript API for Chrome and Firefox。采用 Apache-2.0 许可证。当前获得 96010 Star、9592 Fork，最近推送时间为 2026-12-28。以上信息来自仓库元数据，待人工或 AI 进一步补充。",
+        "highlights": [
+          {
+            "name": "JavaScript API for Chrome and",
+            "detail": ""
+          },
+          {
+            "name": "TypeScript 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 TypeScript 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 96010 Star、9592 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "puppeteer",
+        "tagline": "JavaScript API for Chrome and Firefox",
+        "summary": "JavaScript API for Chrome and Firefox",
+        "highlights": [],
+        "features": [],
+        "confidence": 0.72,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": false,
+          "source_path": "README.md",
+          "source_language": "en",
+          "summary_source": {
+            "kind": "github_description",
+            "path": null,
+            "heading": null,
+            "language": "other"
+          },
+          "highlights_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "features_source": {
+            "kind": "none",
+            "path": "README.md",
+            "heading": null,
+            "language": "en",
+            "count": 0
+          },
+          "ignored_headings": [
+            "Get started | API | FAQ | Contributing | Troubleshooting",
+            "Installation"
+          ],
+          "warnings": [
+            "highlights_missing",
+            "features_missing"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": false,
+        "features_nonempty": false,
+        "summary_chinese_when_native_zh": true
+      }
+    },
+    {
+      "full_name": "tw93/Mole",
+      "stars": 79399,
+      "language": "Shell",
+      "before_model": "template-v1",
+      "before": {
+        "title": "Mole：Windows开源项目",
+        "summary": "Mole 是 tw93 维护的一个Shell开源项目。项目简介：🐹 Open-source Mac and PC cleaner. Keep your machine clean, light, and running like new. Fast CLI, plus native Mac and W。采用 GPL-3.0 许可证。当前获得 79292 Star、2933 Fork，最近推送时间",
+        "highlights": [
+          {
+            "name": "🐹 Open-source Mac and PC clea",
+            "detail": ""
+          },
+          {
+            "name": "Shell 技术栈",
+            "detail": ""
+          }
+        ],
+        "features": [
+          {
+            "name": "开源实现",
+            "detail": "使用 Shell 编写，源码公开可查"
+          },
+          {
+            "name": "社区认可",
+            "detail": "获得 79292 Star、2933 Fork"
+          },
+          {
+            "name": "维护记录",
+            "detail": "最近推送于 2026-12-28"
+          }
+        ]
+      },
+      "after": {
+        "title": "Mole",
+        "tagline": "Mac 深度清理、应用卸载、系统优化、磁盘分析与状态监控，免费开源命令行…",
+        "summary": "Mac 深度清理、应用卸载、系统优化、磁盘分析与状态监控，免费开源命令行，另有原生 Mac App",
+        "highlights": [
+          {
+            "name": "多合一命令行",
+            "detail": "把 CleanMyMac、AppCleaner、DaisyDisk 与 iStat Menus 的日常用法放进一个终端命令"
+          },
+          {
+            "name": "深度清理",
+            "detail": "清除系统缓存、应用日志与卸载残留，释放磁盘空间"
+          }
+        ],
+        "features": [
+          {
+            "name": "应用卸载",
+            "detail": "移除应用程序，同步清理配置文件与自启动项"
+          },
+          {
+            "name": "磁盘分析",
+            "detail": "终端交互式浏览目录层级，定位占用空间的大文件"
+          },
+          {
+            "name": "系统优化",
+            "detail": "刷新 DNS、QuickLook 与图标缓存，优化系统数据库"
+          },
+          {
+            "name": "实时监控",
+            "detail": "在终端看板中实时查看 CPU、内存、磁盘读写、网络流量与进程"
+          }
+        ],
+        "confidence": 0.86,
+        "meta": {
+          "version": "rules-v1",
+          "used_native_zh": true,
+          "source_path": "README_CN.md",
+          "source_language": "zh",
+          "summary_source": {
+            "kind": "readme_preamble",
+            "path": "README_CN.md",
+            "heading": null,
+            "language": "zh"
+          },
+          "highlights_source": {
+            "kind": "readme_section",
+            "path": "README_CN.md",
+            "heading": "功能",
+            "language": "zh",
+            "count": 2
+          },
+          "features_source": {
+            "kind": "readme_section",
+            "path": "README_CN.md",
+            "heading": "功能",
+            "language": "zh",
+            "count": 4
+          },
+          "ignored_headings": [
+            "快速开始",
+            "配置",
+            "应用卸载（Uninstall）",
+            "安装包清理（Installer）",
+            "开源协议"
+          ],
+          "warnings": [
+            "highlights_promoted_from_features"
+          ]
+        }
+      },
+      "checks": {
+        "summary_has_metadata_prefix_or_stats": false,
+        "before_has_metadata": true,
+        "title_not_number": true,
+        "highlights_features_exact_overlap": 0,
+        "highlights_nonempty": true,
+        "features_nonempty": true,
+        "summary_chinese_when_native_zh": true
+      }
+    }
+  ]
+}

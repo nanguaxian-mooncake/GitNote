@@ -10,6 +10,17 @@ import type { MigrationFile } from '../../../packages/adapters/src/migrations.ts
 import { createApiHandler } from '../../../packages/adapters/src/http-app.ts';
 import { buildEngineDeps, ensureEngineSeed, runDailyMaintenance, runDiscoveryEnqueue, runEngineQueue } from '../../../packages/adapters/src/engine.ts';
 import {
+  FEATURED_ARTICLES_PROVIDER,
+  FEATURED_EXPLAINER_PROVIDER,
+  FEATURED_MONTHLY_PROVIDER,
+  featuredSyncOverview,
+  hydrateFeaturedRepo,
+  runFeaturedProvider,
+  setFeaturedHydrationPaused,
+} from '../../../packages/adapters/src/featured/sync.ts';
+import type { FeaturedProvider, FeaturedSyncOptions } from '../../../packages/adapters/src/featured/sync.ts';
+import { GitHubError } from '../../../packages/adapters/src/github.ts';
+import {
   approveContent,
   enqueueDiscoveryTasks,
   enqueueManualRepo,
@@ -24,8 +35,6 @@ import {
   updateSource,
 } from '../../../packages/adapters/src/storage.ts';
 import { isoFromMs, nowMs } from '../../../packages/domain/src/time.ts';
-import { SiliconFlowProvider } from '../../../packages/adapters/src/siliconflow.ts';
-import { SILICONFLOW_TRANSLATE_MODEL } from '../../../packages/adapters/src/ai-policy.ts';
 
 const BACKEND_ROOT = resolve(import.meta.dirname, '../../..');
 
@@ -103,13 +112,8 @@ function printJson(value: unknown): void {
 }
 
 function logEnvSummary(): void {
-  const parts = [
-    `GITHUB_TOKEN=${process.env.GITHUB_TOKEN ? 'set' : 'unset'}`,
-    `SILICONFLOW_API_KEY=${process.env.SILICONFLOW_API_KEY ? 'set' : 'unset'}`,
-    `DEEPSEEK_API_KEY=${process.env.DEEPSEEK_API_KEY ? 'set' : 'unset'}`,
-    process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN ? 'WORKERS_AI=set' : 'WORKERS_AI=unset',
-  ];
-  console.log(`[env] ${parts.join(' ')} (AI 未配置时回退确定性模板内容)`);
+  const parts = [`GITHUB_TOKEN=${process.env.GITHUB_TOKEN ? 'set' : 'unset'}`];
+  console.log(`[env] ${parts.join(' ')}`);
 }
 
 function printTable(rows: Record<string, unknown>[], columns: string[]): void {
@@ -217,64 +221,8 @@ function buildCliDeps(db: Db) {
   return buildEngineDeps(db, {
     GITHUB_TOKEN: process.env.GITHUB_TOKEN,
     GITHUB_API_BASE: process.env.GITHUB_API_BASE,
-    DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
-    DEEPSEEK_MODEL: process.env.DEEPSEEK_MODEL,
-    DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL,
-    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
-    CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
-    WORKERS_AI_MODEL: process.env.WORKERS_AI_MODEL,
-    AI_PROVIDER: process.env.AI_PROVIDER,
-    AI_ENABLED: process.env.AI_ENABLED,
-    AI_ALLOW_PAID_MODELS: process.env.AI_ALLOW_PAID_MODELS,
-    AI_README_TRANSLATE_ENABLED: process.env.AI_README_TRANSLATE_ENABLED,
-    AI_CONTENT_ENABLED: process.env.AI_CONTENT_ENABLED,
-    AI_EMBEDDING_ENABLED: process.env.AI_EMBEDDING_ENABLED,
-    AI_RERANK_ENABLED: process.env.AI_RERANK_ENABLED,
-    AI_SIMILARITY_ENABLED: process.env.AI_SIMILARITY_ENABLED,
-    SILICONFLOW_API_KEY: process.env.SILICONFLOW_API_KEY,
-    SILICONFLOW_BASE_URL: process.env.SILICONFLOW_BASE_URL,
-    SILICONFLOW_TRANSLATE_MODEL: process.env.SILICONFLOW_TRANSLATE_MODEL,
-    SILICONFLOW_EMBED_MODEL: process.env.SILICONFLOW_EMBED_MODEL,
-    SILICONFLOW_RERANK_MODEL: process.env.SILICONFLOW_RERANK_MODEL,
-    SILICONFLOW_TIMEOUT_MS: process.env.SILICONFLOW_TIMEOUT_MS,
-    SILICONFLOW_MAX_RETRIES: process.env.SILICONFLOW_MAX_RETRIES,
-    AI_DAILY_MAX_REQUESTS: process.env.AI_DAILY_MAX_REQUESTS,
-    AI_DAILY_MAX_TOKENS: process.env.AI_DAILY_MAX_TOKENS,
-    AI_README_TRANSLATE_DAILY_REQUESTS: process.env.AI_README_TRANSLATE_DAILY_REQUESTS,
-    AI_README_TRANSLATE_DAILY_TOKENS: process.env.AI_README_TRANSLATE_DAILY_TOKENS,
-    AI_CONTENT_DAILY_REQUESTS: process.env.AI_CONTENT_DAILY_REQUESTS,
-    AI_EMBEDDING_DAILY_REQUESTS: process.env.AI_EMBEDDING_DAILY_REQUESTS,
-    AI_EMBEDDING_DAILY_TOKENS: process.env.AI_EMBEDDING_DAILY_TOKENS,
-    AI_RERANK_DAILY_REQUESTS: process.env.AI_RERANK_DAILY_REQUESTS,
-    AI_RERANK_DAILY_TOKENS: process.env.AI_RERANK_DAILY_TOKENS,
-    AI_MAX_CONCURRENCY: process.env.AI_MAX_CONCURRENCY,
-    AI_MAX_INPUT_CHARS: process.env.AI_MAX_INPUT_CHARS,
-    AI_CIRCUIT_FAILURE_THRESHOLD: process.env.AI_CIRCUIT_FAILURE_THRESHOLD,
-    AI_CIRCUIT_COOLDOWN_SECONDS: process.env.AI_CIRCUIT_COOLDOWN_SECONDS,
-    AI_DAILY_BUDGET_MICROS: process.env.AI_DAILY_BUDGET_MICROS,
     AUTO_APPROVE_MIN_CONFIDENCE: process.env.AUTO_APPROVE_MIN_CONFIDENCE,
   });
-}
-
-async function cmdAiCheck(): Promise<void> {
-  loadDevVars();
-  logEnvSummary();
-  if (!process.env.SILICONFLOW_API_KEY) {
-    throw new Error(
-      'SILICONFLOW_API_KEY 未配置。请在 backend/.dev.vars 或环境变量中设置（生产使用 wrangler secret put SILICONFLOW_API_KEY），不要把 Key 提交到仓库。',
-    );
-  }
-  const modelId = process.env.SILICONFLOW_TRANSLATE_MODEL || SILICONFLOW_TRANSLATE_MODEL;
-  const provider = new SiliconFlowProvider({
-    apiKey: process.env.SILICONFLOW_API_KEY,
-    modelId,
-    baseUrl: process.env.SILICONFLOW_BASE_URL,
-    timeoutMs: Number(process.env.SILICONFLOW_TIMEOUT_MS) || 15_000,
-    maxRetries: 0,
-  });
-  const result = await provider.probe();
-  printJson({ provider: 'siliconflow', model_id: modelId, ...result });
-  if (!result.ok) process.exitCode = 1;
 }
 
 async function cmdTick(db: Db, args: ParsedArgs): Promise<void> {
@@ -442,6 +390,112 @@ async function cmdMaintenance(db: Db): Promise<void> {
   printJson(summary);
 }
 
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.trunc(value);
+}
+
+async function cmdFeatured(db: NodeSqliteD1, args: ParsedArgs): Promise<void> {
+  loadDevVars();
+  const sub = args.positionals[1] ?? 'status';
+  if (sub === 'status') {
+    printJson(await featuredSyncOverview(db));
+    return;
+  }
+  if (sub === 'sync') {
+    const providerArg = flagString(args.flags, 'provider') ?? args.positionals[2] ?? 'all';
+    const all = args.flags.all === true;
+    const providerMap: Record<string, FeaturedProvider> = {
+      monthly: FEATURED_MONTHLY_PROVIDER,
+      articles: FEATURED_ARTICLES_PROVIDER,
+      weekly_hot: FEATURED_ARTICLES_PROVIDER,
+      explainer: FEATURED_EXPLAINER_PROVIDER,
+    };
+    const providers: FeaturedProvider[] = providerArg === 'all'
+      ? [FEATURED_MONTHLY_PROVIDER, FEATURED_ARTICLES_PROVIDER, FEATURED_EXPLAINER_PROVIDER]
+      : providerMap[providerArg]
+        ? [providerMap[providerArg]!]
+        : [];
+    if (providers.length === 0) throw new Error('用法: featured sync [monthly|articles|explainer|all] [--all] [--volumes N] [--articles N] [--dirs N]');
+    const options: FeaturedSyncOptions = {
+      fetchImpl: globalThis.fetch.bind(globalThis),
+      token: process.env.GITHUB_TOKEN ?? null,
+      ignoreSchedule: true,
+      maxVolumesPerRun: all ? 1000 : parsePositiveInt(flagString(args.flags, 'volumes'), 25),
+      maxArticlesPerRun: all ? 1000 : parsePositiveInt(flagString(args.flags, 'articles'), 40),
+      maxDirsPerRun: all ? 500 : parsePositiveInt(flagString(args.flags, 'dirs'), 15),
+      log: (message) => console.log(message),
+    };
+    for (const provider of providers) {
+      const summary = await runFeaturedProvider(db, provider, options, Date.now());
+      printJson(summary);
+    }
+    return;
+  }
+  if (sub === 'hydrate') {
+    if (args.flags.pause === true || args.flags.resume === true) {
+      printJson(await setFeaturedHydrationPaused(db, args.flags.pause === true, Date.now()));
+      return;
+    }
+    const github = buildEngineDeps(db, {
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+      fetchImpl: globalThis.fetch.bind(globalThis),
+    });
+    const light = args.flags.light === true;
+    const single = flagString(args.flags, 'full-name') ?? (args.positionals[2] && args.positionals[2].includes('/') ? args.positionals[2] : undefined);
+    const targets: string[] = [];
+    if (single) {
+      targets.push(single);
+    } else {
+      const limit = args.flags.all === true ? 100000 : parsePositiveInt(flagString(args.flags, 'limit'), 20);
+      const rows = await db
+        .prepare(
+          `SELECT fe.repo_full_name_lower AS lower, MAX(fe.repo_full_name) AS name
+           FROM featured_entries fe JOIN featured_collections fc ON fc.id = fe.collection_id
+           WHERE fe.repo_id IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM collection_tasks ct
+               WHERE ct.task_type = 'FEATURED_HYDRATE' AND ct.target_key = fe.repo_full_name_lower AND ct.status IN ('pending', 'running', 'succeeded')
+             )
+           GROUP BY fe.repo_full_name_lower
+           ORDER BY MAX(COALESCE(fc.published_at, 0)) DESC, MAX(COALESCE(fc.issue_number, 0)) DESC, fe.repo_full_name_lower ASC
+           LIMIT ?`,
+        )
+        .bind(limit)
+        .all<{ lower: string; name: string }>();
+      targets.push(...rows.results.map((row) => row.name));
+    }
+    let hydrated = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const fullName of targets) {
+      try {
+        const result = await hydrateFeaturedRepo(db, github, { fullName }, { light, log: (message) => console.log(message) }, Date.now());
+        if (result.status === 'hydrated') {
+          hydrated++;
+          console.log(`hydrated ${result.full_name} repo=${result.repo_id} created=${result.created ? 'yes' : 'no'} readme=${result.readme_fetched ? 'yes' : 'no'}`);
+        } else {
+          skipped++;
+          console.log(`skipped ${result.full_name} reason=${result.reason}`);
+        }
+      } catch (error) {
+        failed++;
+        console.log(`failed ${fullName}: ${error instanceof Error ? error.message : String(error)}`);
+        if (error instanceof GitHubError && (error.rateLimited || error.status === 403 || error.status === 429)) {
+          console.log('GitHub 配额/限流触发，停止本次回填，稍后可继续执行。');
+          break;
+        }
+      }
+    }
+    printJson({ targets: targets.length, hydrated, skipped, failed });
+    return;
+  }
+  throw new Error('用法: featured status | featured sync [monthly|articles|explainer|all] | featured hydrate [--limit N] [--full-name owner/repo] [--light] [--pause|--resume]');
+}
+
 async function cmdServe(dbPath: string, args: ParsedArgs): Promise<void> {
   loadDevVars();
   const port = Math.max(1, Math.min(Math.trunc(Number(flagString(args.flags, 'port') ?? '8787') || 8787), 65535));
@@ -456,44 +510,6 @@ async function cmdServe(dbPath: string, args: ParsedArgs): Promise<void> {
       GITHUB_SEARCH_FALLBACK: process.env.GITHUB_SEARCH_FALLBACK,
       GITHUB_SEARCH_CACHE_TTL_SECONDS: process.env.GITHUB_SEARCH_CACHE_TTL_SECONDS,
       GITHUB_SEARCH_TIMEOUT_MS: process.env.GITHUB_SEARCH_TIMEOUT_MS,
-      DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
-      DEEPSEEK_MODEL: process.env.DEEPSEEK_MODEL,
-      DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL,
-      CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
-      CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
-      WORKERS_AI_MODEL: process.env.WORKERS_AI_MODEL,
-      AI_PROVIDER: process.env.AI_PROVIDER,
-      AI_ENABLED: process.env.AI_ENABLED,
-      AI_ALLOW_PAID_MODELS: process.env.AI_ALLOW_PAID_MODELS,
-      AI_README_TRANSLATE_ENABLED: process.env.AI_README_TRANSLATE_ENABLED,
-      AI_CONTENT_ENABLED: process.env.AI_CONTENT_ENABLED,
-      AI_EMBEDDING_ENABLED: process.env.AI_EMBEDDING_ENABLED,
-      AI_RERANK_ENABLED: process.env.AI_RERANK_ENABLED,
-      AI_SIMILARITY_ENABLED: process.env.AI_SIMILARITY_ENABLED,
-      SILICONFLOW_API_KEY: process.env.SILICONFLOW_API_KEY,
-      SILICONFLOW_BASE_URL: process.env.SILICONFLOW_BASE_URL,
-      SILICONFLOW_TRANSLATE_MODEL: process.env.SILICONFLOW_TRANSLATE_MODEL,
-      SILICONFLOW_EMBED_MODEL: process.env.SILICONFLOW_EMBED_MODEL,
-      SILICONFLOW_RERANK_MODEL: process.env.SILICONFLOW_RERANK_MODEL,
-      SILICONFLOW_TIMEOUT_MS: process.env.SILICONFLOW_TIMEOUT_MS,
-      SILICONFLOW_MAX_RETRIES: process.env.SILICONFLOW_MAX_RETRIES,
-      AI_DAILY_MAX_REQUESTS: process.env.AI_DAILY_MAX_REQUESTS,
-      AI_DAILY_MAX_TOKENS: process.env.AI_DAILY_MAX_TOKENS,
-      AI_README_TRANSLATE_DAILY_REQUESTS: process.env.AI_README_TRANSLATE_DAILY_REQUESTS,
-      AI_README_TRANSLATE_DAILY_TOKENS: process.env.AI_README_TRANSLATE_DAILY_TOKENS,
-      AI_CONTENT_DAILY_REQUESTS: process.env.AI_CONTENT_DAILY_REQUESTS,
-      AI_EMBEDDING_DAILY_REQUESTS: process.env.AI_EMBEDDING_DAILY_REQUESTS,
-      AI_EMBEDDING_DAILY_TOKENS: process.env.AI_EMBEDDING_DAILY_TOKENS,
-      AI_RERANK_DAILY_REQUESTS: process.env.AI_RERANK_DAILY_REQUESTS,
-      AI_RERANK_DAILY_TOKENS: process.env.AI_RERANK_DAILY_TOKENS,
-      AI_MAX_CONCURRENCY: process.env.AI_MAX_CONCURRENCY,
-      AI_MAX_INPUT_CHARS: process.env.AI_MAX_INPUT_CHARS,
-      AI_CIRCUIT_FAILURE_THRESHOLD: process.env.AI_CIRCUIT_FAILURE_THRESHOLD,
-      AI_CIRCUIT_COOLDOWN_SECONDS: process.env.AI_CIRCUIT_COOLDOWN_SECONDS,
-      README_TRANSLATE_ENABLED: process.env.README_TRANSLATE_ENABLED,
-      README_TRANSLATE_DAILY_LIMIT: process.env.README_TRANSLATE_DAILY_LIMIT,
-      README_TRANSLATE_MAX_CHARS: process.env.README_TRANSLATE_MAX_CHARS,
-      README_TRANSLATE_CHUNKS: process.env.README_TRANSLATE_CHUNKS,
       APP_UPDATE_REPO: process.env.APP_UPDATE_REPO,
       APP_UPDATE_CACHE_SECONDS: process.env.APP_UPDATE_CACHE_SECONDS,
     },
@@ -551,7 +567,7 @@ function printHelp(): void {
   import <owner/repo...>          手动收录项目（入队 FETCH_REPO）
   discover [--source id] [--run] [--limit N]
                                   入队到期发现源任务；--run 立即执行
-  tick [--limit N] [--discover]   执行采集/AI 任务队列
+  tick [--limit N] [--discover]   执行采集与确定性内容提取任务队列
   review list [--status draft]    查看内容审核队列
   review approve <content_id>     通过内容并发布到信息流/搜索
   review reject <content_id>      拒绝内容并下架
@@ -560,7 +576,11 @@ function printHelp(): void {
   tasks [--status pending]        列出任务队列
   metrics [--day YYYY-MM-DD]      查看每日指标摘要
   maintenance                     清理过期数据并输出指标
-  ai-check                        使用真实 SiliconFlow Key 做服务可用性检测
+  featured status                 HelloGitHub 精选频道同步状态与最近日志
+  featured sync [provider] [--all] [--volumes N] [--articles N] [--dirs N]
+                                  同步 HelloGitHub 月刊/文章/讲解元数据（--all 全量历史）
+  featured hydrate [--limit N] [--full-name owner/repo] [--light] [--pause|--resume]
+                                  用 GitHub 官方数据回填精选项目实体与详情内容（支持暂停/恢复）
   backup [--out file.sqlite]      本地 SQLite VACUUM INTO 逻辑备份
   verify-restore <backup.sqlite>  复制到临时目录并校验完整性
   serve [--port 8787]             启动本地 API 服务
@@ -569,7 +589,7 @@ function printHelp(): void {
 全局选项:
   --db <path>   SQLite 文件路径（默认 ${join(BACKEND_ROOT, '.data', 'gitnote.sqlite')}）
 
-说明: AI Key / GitHub Token 仅从环境变量或未提交的 .dev.vars/.env 读取。`);
+说明: GitHub Token 仅从环境变量或未提交的 .dev.vars/.env 读取；AI 功能由用户在客户端自行配置 API，不经 GitNote 服务端。`);
 }
 
 async function main(): Promise<void> {
@@ -589,7 +609,6 @@ async function main(): Promise<void> {
     return cmdVerifyRestore(backup);
   }
   if (command === 'serve') return cmdServe(dbPath, args);
-  if (command === 'ai-check') return cmdAiCheck();
 
   const db = openDb(dbPath);
   try {
@@ -612,6 +631,8 @@ async function main(): Promise<void> {
         return await cmdRepos(db, args);
       case 'maintenance':
         return await cmdMaintenance(db);
+      case 'featured':
+        return await cmdFeatured(db, args);
       default:
         printHelp();
         throw new Error(`未知命令: ${command}`);
