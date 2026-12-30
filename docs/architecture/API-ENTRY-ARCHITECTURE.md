@@ -345,12 +345,13 @@ JAVA_HOME=D:/jdk-25 ./gradlew assembleRelease --console=plain
 | --- | --- |
 | 版本与源码 | Android `0.5.1`（`versionCode=10`），源码提交 `752c75d`，tag `v0.5.1` 指向该提交；修复精选 feed 500、水合写入 Release/贡献者/图片、进入精选偶发整屏灰屏 |
 | 后端修复 | `loadSourcesForRepos` 与 `listCardsByIds` 按 80 个仓库分块查询，避免 D1 绑定参数上限；`hydrateFeaturedRepo` 写入最多 10 个 Release、贡献者数量/前 5、并行校验的 README/OG 图片与 `hydrated_version=2`；调度优先 `weekly_hot`/`explainer` 并回填缺少 v2 标记的已解析仓库；新增 `POST /internal/featured/hydration/schedule` 与 `/run` 内部接口；Engine Cron `*/2` 增开每次最多 2 个精选专用任务 |
-| 部署版本 | API Worker `b6fb93a3-408b-436c-9000-687d064a7aea`（此前 `24989ce5-0ee0-4117-b1f8-94e8df19a08e`），Engine Worker `6ae7e3bc-cbaf-4d41-8bb6-c2b1bb1d1545` |
+| 部署版本 | API Worker `b792ea2d-5a89-43e7-9aae-f882f848cf83`（热修复：认证 session touch 改为 best-effort，D1 写额度用尽时已登录只读请求不再 500；此前 `b6fb93a3-408b-436c-9000-687d064a7aea`、`24989ce5-0ee0-4117-b1f8-94e8df19a08e`），Engine Worker `6ae7e3bc-cbaf-4d41-8bb6-c2b1bb1d1545` |
 | 生产接口验证 | `/v1/featured/feed?source=all&limit=6`、`source=monthly&limit=6`、`weekly_hot`、`explainer` 均返回 200；`/v1/repos/alpha-liu-01/SpeedyNote` 返回 10 个 Release、5 张外链图片、8 位贡献者 |
 | 水合与配额事实 | 截至 2026-12-30T06:45Z：4508 个去重仓库中 233 个已补全、4275 个待补全；`hydrate_tasks`: succeeded 151、pending 248、running 1；`hydrate_skipped`: `github_404` 1；失败 0。生产 API 明确返回 Cloudflare D1 免费版“账户当日行写入额度已用尽”，剩余写入（含 230 个每周热点/项目讲解任务）将在 UTC 次日 00:00（北京时间 08:00）配额恢复后由后台继续，不伪造数据 |
 | Android 0.5.1 | `testDebugUnitTest` 39 项通过、`assembleRelease` 通过；修正启动窗口背景与根背景为浅色、Featured 入口防重复导航并使用显式转场；APK 12,514,385 字节，SHA-256 `ec783160cd4f2a7902fa524d3cce4915703252df493ae5f8c04e26b74541f76a`，证书 SHA-256 `5fce00903aa91ab7704355f3bcdd1f4a51c1b48ce9be7b9b148455e47a165c43` 不变 |
 | GitHub Release | `v0.5.1`（id `503536076`，https://github.com/nanguaxian-mooncake/GitNote/releases/tag/v0.5.1），上传 `app-release.apk`（digest `sha256:ec783160cd4f2a7902fa524d3cce4915703252df493ae5f8c04e26b74541f76a`）、`app-release.apk.sha256`（digest `sha256:35171092761c5e297af6757b8dd89794762b7b03f2a56071b23cd408c3a21599`）、`gitnote-update.json`（digest `sha256:2ca03136eb1b2211e369c8e8ea5ff24e5545e58d6f58867250f2dfd10e15e1bc`） |
 | 生产更新验证 | `/v1/app/version` 返回 0.5.1(10)、12,514,385 字节与正确 SHA-256；`/v1/app/download?version_code=10` 下载 12,514,385 字节且哈希一致；Redmi K20 Pro 已覆盖升级 0.5.0(9) → 0.5.1(10)，验证精选「全部」「月刊」「每周热点」均无加载错误，连续 4 次从发现页进入精选页面均正常绘制（非灰屏） |
+| 配额影响排查 | 2026-12-30 15:00（北京时间）OPPO Find X8（PKB110，Android 17）复现首页“网络不可用，已显示缓存内容”：定位为 D1 写额度用尽后 `authenticate` 更新 `auth_sessions.last_used_at` 触发 500，Android `FeedViewModel` 把带缓存时的任意失败都显示为“网络不可用”。已部署 API Worker `b792ea2d-5a89-43e7-9aae-f882f848cf83` 使该 touch 失败不影响已登录只读请求，并补回归测试（`tests/api.test.ts`）；新增匿名注册、用户写操作与后台任务仍需等 UTC 00:00 配额恢复 |
 | 已知限制 | 每周热点仍有 4 个项目在当前首篇显示待同步，需等待 UTC 次日 00:00 后 D1 配额恢复自动补齐；封面图与 Release 回填同样需要该配额；全量历史 4275 个仓库在免费 D1 每日 10 万行写入额度下需持续多日分批完成 |
 
 ## 8. 中国网络测试记录（2026-12-28）

@@ -679,6 +679,42 @@ test('API: on-demand fallback detail surfaces upstream rate limits gracefully', 
   assert.equal(detail.headers.get('retry-after'), '45');
 });
 
+test('API: authenticated reads survive session touch write failures', async () => {
+  const { db, handler } = await seedPublished();
+  const first = await call(handler, '/v1/auth/anonymous', jsonInit('POST', { device_id: 'device-readonly-quota' }));
+  assert.equal(first.status, 200);
+  const token = first.body!.data.token as string;
+  const userId = first.body!.data.user_id as string;
+  await db.prepare('UPDATE auth_sessions SET last_used_at = ? WHERE user_id = ?').bind(FIXED_NOW - 3_600_000, userId).run();
+  const failingDb = new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === 'prepare') {
+        return (sql: string) => {
+          if (sql.includes('UPDATE auth_sessions SET last_used_at')) {
+            return {
+              bind() {
+                return {
+                  async run() {
+                    throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row write limit.");
+                  },
+                };
+              },
+            };
+          }
+          return target.prepare(sql);
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const quotaHandler = createApiHandler({ db: failingDb, env: { now: () => FIXED_NOW } });
+  const home = await call(quotaHandler, '/v1/feed/home', { headers: auth(token) });
+  assert.equal(home.status, 200, JSON.stringify(home.body));
+  const me = await call(quotaHandler, '/v1/me', { headers: auth(token) });
+  assert.equal(me.status, 200, JSON.stringify(me.body));
+});
+
 test('API: bookmark collections, bookmarks, likes/follows, and strict user isolation', async () => {
   const { handler, ids } = await seedPublished();
   const alice = await login(handler, 'device-alice-0001');

@@ -108,7 +108,11 @@ export async function authenticate(db: Db, authorization: string | null, now: nu
     .first<UserRow & { session_id: string; expires_at: number; last_used_at: number }>();
   if (!row) return null;
   if (now - row.last_used_at > 300_000) {
-    await db.prepare('UPDATE auth_sessions SET last_used_at = ? WHERE id = ?').bind(now, row.session_id).run();
+    try {
+      await db.prepare('UPDATE auth_sessions SET last_used_at = ? WHERE id = ?').bind(now, row.session_id).run();
+    } catch {
+      // Best-effort session touch: write-quota errors must not block authenticated reads.
+    }
   }
   const { session_id, expires_at, last_used_at, ...user } = row;
   void last_used_at;
